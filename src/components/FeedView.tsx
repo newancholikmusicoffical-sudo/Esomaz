@@ -20,7 +20,6 @@ import {
   Image as ImageIcon,
   Link2,
   Loader2,
-  Megaphone,
   Play,
   Plus,
   Smile,
@@ -40,14 +39,18 @@ import {
 } from '../firebase';
 import {
   AdCampaign,
+  AdNetworksConfig,
+  AdRevenueConfig,
   PostItem,
   ShortItem,
   StoryItem,
   UserProfile,
 } from '../types';
-import { detectLinkType, formatRelativeTime, normalizeUrl, toMillis } from '../utils';
+import { hasAnyActiveAdSource } from '../adUtils';
+import { detectLinkType, formatRelativeTime, toMillis } from '../utils';
 import { PostCard } from './PostCard';
 import { FeedSkeleton, Modal, UserAvatar, VerifiedBadge } from './SharedUI';
+import { SponsoredAdSlot } from './SponsoredAdSlot';
 
 const FEELINGS = [
   '😊 খুশি',
@@ -74,6 +77,8 @@ export function FeedView({
   stories,
   shorts,
   approvedAds,
+  adNetworksConfig,
+  adRevenueConfig,
   friendIds,
   blockedIds,
   savedIds,
@@ -93,6 +98,8 @@ export function FeedView({
   stories: StoryItem[];
   shorts: ShortItem[];
   approvedAds: AdCampaign[];
+  adNetworksConfig?: AdNetworksConfig | null;
+  adRevenueConfig?: AdRevenueConfig | null;
   friendIds: Set<string>;
   blockedIds: Set<string>;
   savedIds: Set<string>;
@@ -416,17 +423,7 @@ export function FeedView({
     return [...announcements, ...regular];
   }, [posts, blockedIds, currentUser.uid, isAdmin, friendIds]);
 
-  const handleAdClick = async (ad: AdCampaign) => {
-    try {
-      await updateDoc(doc(db, 'ads', ad.id), {
-        clicks: increment(1),
-        impressions: increment(1),
-        updatedAt: serverTimestamp(),
-      });
-    } catch {
-      // ignore non-critical counter error
-    }
-  };
+  const hasSponsoredSlots = hasAnyActiveAdSource(approvedAds, adNetworksConfig);
 
   return (
     <div className="space-y-4">
@@ -977,10 +974,8 @@ export function FeedView({
       ) : (
         <div className="space-y-4">
           {visiblePosts.map((post, idx) => {
-            const adToInsert =
-              approvedAds.length > 0 && idx > 0 && idx % 4 === 0
-                ? approvedAds[Math.floor(idx / 4) % approvedAds.length]
-                : null;
+            const showAdSlot = hasSponsoredSlots && idx > 0 && idx % 4 === 0;
+            const slotIdx = Math.max(0, Math.floor(idx / 4) - 1);
 
             return (
               <React.Fragment key={post.id}>
@@ -992,6 +987,8 @@ export function FeedView({
                   hideReactionCounts={hideReactionCounts}
                   moderationBadWords={moderationBadWords}
                   approvedAds={approvedAds}
+                  adNetworksConfig={adNetworksConfig}
+                  adRevenueConfig={adRevenueConfig}
                   isSaved={savedIds.has(post.id)}
                   onOpenProfile={onOpenProfile}
                   onToggleSave={onToggleSave}
@@ -999,51 +996,13 @@ export function FeedView({
                   onToast={onToast}
                 />
 
-                {adToInsert && (
-                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-[#0866FF]/25 p-4 shadow-xs space-y-2.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="inline-flex items-center gap-1.5 font-bold text-[#0866FF]">
-                        <Megaphone className="w-3.5 h-3.5" />
-                        স্পন্সরড বিজ্ঞাপন · {adToInsert.advertiserName}
-                      </span>
-                      <span className="text-slate-400">{adToInsert.packageName || 'প্রোমোটেড'}</span>
-                    </div>
-                    <h4 className="text-base font-bold text-slate-900 dark:text-white">
-                      {adToInsert.title}
-                    </h4>
-                    {adToInsert.description && (
-                      <p className="text-sm text-slate-600 dark:text-slate-300">
-                        {adToInsert.description}
-                      </p>
-                    )}
-                    {adToInsert.mediaURL &&
-                      (adToInsert.mediaType === 'video' ? (
-                        <video
-                          src={adToInsert.mediaURL}
-                          controls
-                          className="w-full max-h-72 rounded-xl bg-black"
-                        />
-                      ) : (
-                        <img
-                          src={adToInsert.mediaURL}
-                          alt={adToInsert.title}
-                          referrerPolicy="no-referrer"
-                          className="w-full max-h-72 object-cover rounded-xl"
-                        />
-                      ))}
-                    {adToInsert.targetUrl && (
-                      <a
-                        href={normalizeUrl(adToInsert.targetUrl)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => handleAdClick(adToInsert)}
-                        className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#0866FF] text-white text-xs font-semibold hover:bg-[#0756D6]"
-                      >
-                        <span>বিস্তারিত দেখুন</span>
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    )}
-                  </div>
+                {showAdSlot && (
+                  <SponsoredAdSlot
+                    variant="infeed"
+                    approvedAds={approvedAds}
+                    adNetworksConfig={adNetworksConfig}
+                    slotIndex={slotIdx}
+                  />
                 )}
               </React.Fragment>
             );

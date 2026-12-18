@@ -966,7 +966,12 @@ service cloud.firestore {
         && isValidAdminRevenue(incoming())
         && (
           isAdmin()
-          || (incoming().sourceType == 'ad_impression' && incoming().totalAmount <= 5 && incoming().creatorShare <= 2.5 && incoming().platformShare <= 2.5)
+          || (
+            incoming().sourceType == 'ad_impression'
+            && incoming().totalAmount <= 100
+            && incoming().creatorShare <= 50
+            && incoming().platformShare <= 50
+          )
         )
         && incoming().createdAt == request.time;
       allow update, delete: if isAdmin() && isValidId(entryId);

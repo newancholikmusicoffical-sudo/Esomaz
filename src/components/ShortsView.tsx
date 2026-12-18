@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   addDoc,
   collection,
@@ -25,19 +25,43 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { db, deleteMediaByUrl, uploadMediaFile, validateMediaFile } from '../firebase';
-import { PostComment, ShortItem, UserProfile } from '../types';
+import {
+  AdCampaign,
+  AdNetworksConfig,
+  AdRevenueConfig,
+  PostComment,
+  ShortItem,
+  UserProfile,
+} from '../types';
+import {
+  DEFAULT_AD_REVENUE_CONFIG,
+  hasAnyActiveAdSource,
+  recordMonetizedAdImpression,
+  ResolvedVideoAd,
+  resolveVideoAdSlot,
+} from '../adUtils';
 import { extractYouTubeId, formatRelativeTime, sortByNewest } from '../utils';
 import { Modal, UserAvatar, VerifiedBadge } from './SharedUI';
+import { SponsoredAdSlot } from './SponsoredAdSlot';
+import { VideoAdOverlay } from './VideoAdOverlay';
 
 export function ShortsView({
   shorts,
+  allUsers = [],
   currentUser,
+  approvedAds = [],
+  adNetworksConfig = null,
+  adRevenueConfig = null,
   isAdmin,
   onOpenProfile,
   onToast,
 }: {
   shorts: ShortItem[];
+  allUsers?: UserProfile[];
   currentUser: UserProfile;
+  approvedAds?: AdCampaign[];
+  adNetworksConfig?: AdNetworksConfig | null;
+  adRevenueConfig?: AdRevenueConfig | null;
   isAdmin: boolean;
   onOpenProfile: (uid: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
@@ -147,19 +171,48 @@ export function ShortsView({
         </div>
       ) : (
         <div className="flex flex-col items-center gap-6">
-          {shorts.map((short) => (
-            <ShortCard
-              key={short.id}
-              short={short}
-              currentUser={currentUser}
-              isAdmin={isAdmin}
-              muted={muted}
-              onToggleMute={() => setMuted((m) => !m)}
-              onOpenComments={() => setActiveCommentShort(short)}
-              onOpenProfile={onOpenProfile}
-              onToast={onToast}
-            />
-          ))}
+          {shorts.map((short, idx) => {
+            const freq = Math.max(1, Number(adNetworksConfig?.videoAdFrequency) || 2);
+            const canServeAd = hasAnyActiveAdSource(approvedAds, adNetworksConfig);
+            const showAdSlot = canServeAd && (idx + 1) % freq === 0;
+            const slotIdx = Math.floor(idx / freq);
+            const interstitialVideoAd = showAdSlot
+              ? resolveVideoAdSlot(approvedAds, adNetworksConfig, slotIdx)
+              : null;
+            const preRollVideoAd =
+              canServeAd && idx % freq === 0
+                ? resolveVideoAdSlot(approvedAds, adNetworksConfig, Math.floor(idx / freq))
+                : null;
+            const authorProfile = allUsers.find((u) => u.uid === short.authorId);
+            const isAuthorMonetized = authorProfile?.monetizationStatus === 'approved';
+
+            return (
+              <React.Fragment key={short.id}>
+                <ShortCard
+                  short={short}
+                  currentUser={currentUser}
+                  isAuthorMonetized={isAuthorMonetized}
+                  canServeAd={canServeAd}
+                  preRollVideoAd={preRollVideoAd}
+                  adRevenueConfig={adRevenueConfig}
+                  isAdmin={isAdmin}
+                  muted={muted}
+                  onToggleMute={() => setMuted((m) => !m)}
+                  onOpenComments={() => setActiveCommentShort(short)}
+                  onOpenProfile={onOpenProfile}
+                  onToast={onToast}
+                />
+                {showAdSlot && (
+                  <ShortsAdBreakCard
+                    videoAd={interstitialVideoAd}
+                    approvedAds={approvedAds}
+                    adNetworksConfig={adNetworksConfig}
+                    slotIndex={slotIdx}
+                  />
+                )}
+              </React.Fragment>
+            );
+          })}
         </div>
       )}
 
@@ -258,9 +311,56 @@ export function ShortsView({
   );
 }
 
+function ShortsAdBreakCard({
+  videoAd,
+  approvedAds,
+  adNetworksConfig,
+  slotIndex,
+}: {
+  videoAd: ResolvedVideoAd | null;
+  approvedAds: AdCampaign[];
+  adNetworksConfig?: AdNetworksConfig | null;
+  slotIndex: number;
+}) {
+  const [adState, setAdState] = useState<'active' | 'skipped' | 'fallback'>('active');
+
+  if (adState === 'skipped') {
+    return null;
+  }
+
+  if (
+    adState === 'active' &&
+    videoAd &&
+    (videoAd.source === 'user_ad' || videoAd.source === 'startio_video')
+  ) {
+    return (
+      <div className="w-full max-w-[380px] rounded-3xl overflow-hidden shadow-xl border border-[#0866FF]/25 bg-slate-950">
+        <VideoAdOverlay
+          compact
+          adSlot={videoAd}
+          onComplete={(qualified) => setAdState(qualified ? 'skipped' : 'fallback')}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <SponsoredAdSlot
+      variant="short"
+      approvedAds={approvedAds}
+      adNetworksConfig={adNetworksConfig}
+      slotIndex={slotIndex}
+    />
+  );
+}
+
 function ShortCard({
   short,
   currentUser,
+  isAuthorMonetized,
+  canServeAd,
+  preRollVideoAd,
+  adRevenueConfig,
   isAdmin,
   muted,
   onToggleMute,
@@ -270,6 +370,10 @@ function ShortCard({
 }: {
   short: ShortItem;
   currentUser: UserProfile;
+  isAuthorMonetized: boolean;
+  canServeAd: boolean;
+  preRollVideoAd: ResolvedVideoAd | null;
+  adRevenueConfig?: AdRevenueConfig | null;
   isAdmin: boolean;
   muted: boolean;
   onToggleMute: () => void;
@@ -278,6 +382,11 @@ function ShortCard({
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
   const [liked, setLiked] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [preRollActive, setPreRollActive] = useState(false);
+  const [preRollFinished, setPreRollFinished] = useState(false);
+
+  const ytId = useMemo(() => extractYouTubeId(short.videoURL), [short.videoURL]);
 
   useEffect(() => {
     const likeRef = doc(db, 'shorts', short.id, 'likes', currentUser.uid);
@@ -290,7 +399,25 @@ function ShortCard({
       viewsCount: increment(1),
       updatedAt: serverTimestamp(),
     }).catch(() => undefined);
-  }, [short.id]);
+
+    if (!isAuthorMonetized || !canServeAd || short.authorId === currentUser.uid) {
+      return;
+    }
+
+    const cfg = adRevenueConfig || DEFAULT_AD_REVENUE_CONFIG;
+    const dwellMs = Math.min(Math.max(Number(cfg.minUniqueWatchMs) || 3000, 1000), 5000);
+    const timer = window.setTimeout(() => {
+      void recordMonetizedAdImpression({
+        viewerUid: currentUser.uid,
+        creatorId: short.authorId,
+        contentId: short.id,
+        contentType: 'short',
+        revenueConfig: cfg,
+      });
+    }, dwellMs);
+
+    return () => window.clearTimeout(timer);
+  }, [short.id, short.authorId, isAuthorMonetized, canServeAd, adRevenueConfig, currentUser.uid]);
 
   const toggleLike = async () => {
     const likeRef = doc(db, 'shorts', short.id, 'likes', currentUser.uid);
@@ -338,11 +465,30 @@ function ShortCard({
     }
   };
 
-  const ytId = extractYouTubeId(short.videoURL);
-
   return (
     <div className="relative w-full max-w-[380px] aspect-[9/16] rounded-3xl bg-black overflow-hidden shadow-xl border border-slate-200 dark:border-slate-800">
-      {ytId ? (
+      {preRollActive && preRollVideoAd ? (
+        <VideoAdOverlay
+          compact
+          adSlot={preRollVideoAd}
+          onComplete={(qualified) => {
+            setPreRollActive(false);
+            setPreRollFinished(true);
+            window.setTimeout(() => {
+              videoRef.current?.play().catch(() => undefined);
+            }, 40);
+            if (qualified && isAuthorMonetized && short.authorId !== currentUser.uid) {
+              void recordMonetizedAdImpression({
+                viewerUid: currentUser.uid,
+                creatorId: short.authorId,
+                contentId: short.id,
+                contentType: 'short',
+                revenueConfig: adRevenueConfig || DEFAULT_AD_REVENUE_CONFIG,
+              });
+            }
+          }}
+        />
+      ) : ytId ? (
         <iframe
           src={`https://www.youtube.com/embed/${ytId}`}
           title={short.title || 'YouTube Short'}
@@ -352,85 +498,96 @@ function ShortCard({
         />
       ) : (
         <video
+          ref={videoRef}
           src={short.videoURL}
           controls
           loop
           muted={muted}
           playsInline
+          onPlay={(e) => {
+            if (!preRollFinished && preRollVideoAd) {
+              e.currentTarget.pause();
+              setPreRollActive(true);
+            }
+          }}
           className="w-full h-full object-cover"
         />
       )}
 
-      {/* Top Controls */}
-      <div className="absolute top-3 right-3 flex items-center gap-2">
-        {!ytId && (
-          <button
-            type="button"
-            onClick={onToggleMute}
-            className="w-9 h-9 rounded-full bg-black/55 text-white flex items-center justify-center backdrop-blur-xs cursor-pointer"
-            aria-label={muted ? 'শব্দ চালু করুন' : 'মিউট করুন'}
-          >
-            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-          </button>
-        )}
-        {(short.authorId === currentUser.uid || isAdmin) && (
-          <button
-            type="button"
-            onClick={handleDelete}
-            className="w-9 h-9 rounded-full bg-rose-600/85 text-white flex items-center justify-center cursor-pointer"
-            aria-label="শর্টস ডিলিট"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        )}
-      </div>
-
-      {/* Bottom Info */}
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent p-4 flex items-end justify-between gap-3 pointer-events-none">
-        <div className="text-white min-w-0 pointer-events-auto">
-          <button
-            type="button"
-            onClick={() => onOpenProfile(short.authorId)}
-            className="flex items-center gap-2 mb-1.5 cursor-pointer"
-          >
-            <UserAvatar src={short.authorPhoto} name={short.authorName} size={34} />
-            <span className="font-bold text-sm truncate">{short.authorName}</span>
-            {short.authorVerified && <VerifiedBadge size={14} />}
-          </button>
-          {short.title && <p className="text-xs text-white/90 line-clamp-2">{short.title}</p>}
-          <div className="flex items-center gap-2 text-[11px] text-white/75 mt-1 font-mono-num">
-            <span className="inline-flex items-center gap-1">
-              <Eye className="w-3 h-3" /> {short.viewsCount || 1}
-            </span>
-            <span>·</span>
-            <span>{formatRelativeTime(short.createdAt)}</span>
+      {!preRollActive && (
+        <>
+          {/* Top Controls */}
+          <div className="absolute top-3 right-3 flex items-center gap-2">
+            {!ytId && (
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className="w-9 h-9 rounded-full bg-black/55 text-white flex items-center justify-center backdrop-blur-xs cursor-pointer"
+                aria-label={muted ? 'শব্দ চালু করুন' : 'মিউট করুন'}
+              >
+                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+            )}
+            {(short.authorId === currentUser.uid || isAdmin) && (
+              <button
+                type="button"
+                onClick={handleDelete}
+                className="w-9 h-9 rounded-full bg-rose-600/85 text-white flex items-center justify-center cursor-pointer"
+                aria-label="শর্টস ডিলিট"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
           </div>
-        </div>
 
-        {/* Right Side Action Stack */}
-        <div className="flex flex-col items-center gap-3 text-white pointer-events-auto">
-          <button type="button" onClick={toggleLike} className="flex flex-col items-center gap-0.5 cursor-pointer">
-            <div className={`w-10 h-10 rounded-full bg-black/50 flex items-center justify-center ${liked ? 'text-rose-500' : 'text-white'}`}>
-              <Heart className={`w-5 h-5 ${liked ? 'fill-current' : ''}`} />
+          {/* Bottom Info */}
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent p-4 flex items-end justify-between gap-3 pointer-events-none">
+            <div className="text-white min-w-0 pointer-events-auto">
+              <button
+                type="button"
+                onClick={() => onOpenProfile(short.authorId)}
+                className="flex items-center gap-2 mb-1.5 cursor-pointer"
+              >
+                <UserAvatar src={short.authorPhoto} name={short.authorName} size={34} />
+                <span className="font-bold text-sm truncate">{short.authorName}</span>
+                {short.authorVerified && <VerifiedBadge size={14} />}
+              </button>
+              {short.title && <p className="text-xs text-white/90 line-clamp-2">{short.title}</p>}
+              <div className="flex items-center gap-2 text-[11px] text-white/75 mt-1 font-mono-num">
+                <span className="inline-flex items-center gap-1">
+                  <Eye className="w-3 h-3" /> {short.viewsCount || 1}
+                </span>
+                <span>·</span>
+                <span>{formatRelativeTime(short.createdAt)}</span>
+              </div>
             </div>
-            <span className="text-[11px] font-mono-num">{short.likesCount || 0}</span>
-          </button>
 
-          <button type="button" onClick={onOpenComments} className="flex flex-col items-center gap-0.5 cursor-pointer">
-            <div className="w-10 h-10 rounded-full bg-black/50 flex items-center justify-center">
-              <MessageCircle className="w-5 h-5" />
-            </div>
-            <span className="text-[11px] font-mono-num">{short.commentsCount || 0}</span>
-          </button>
+            {/* Right Side Action Stack */}
+            <div className="flex flex-col items-center gap-3 text-white pointer-events-auto">
+              <button type="button" onClick={toggleLike} className="flex flex-col items-center gap-0.5 cursor-pointer">
+                <div className={`w-10 h-10 rounded-full bg-black/50 flex items-center justify-center ${liked ? 'text-rose-500' : 'text-white'}`}>
+                  <Heart className={`w-5 h-5 ${liked ? 'fill-current' : ''}`} />
+                </div>
+                <span className="text-[11px] font-mono-num">{short.likesCount || 0}</span>
+              </button>
 
-          <button type="button" onClick={handleShare} className="flex flex-col items-center gap-0.5 cursor-pointer">
-            <div className="w-10 h-10 rounded-full bg-black/50 flex items-center justify-center">
-              {short.sourceType === 'youtube' ? <Copy className="w-4 h-4" /> : <Share2 className="w-5 h-5" />}
+              <button type="button" onClick={onOpenComments} className="flex flex-col items-center gap-0.5 cursor-pointer">
+                <div className="w-10 h-10 rounded-full bg-black/50 flex items-center justify-center">
+                  <MessageCircle className="w-5 h-5" />
+                </div>
+                <span className="text-[11px] font-mono-num">{short.commentsCount || 0}</span>
+              </button>
+
+              <button type="button" onClick={handleShare} className="flex flex-col items-center gap-0.5 cursor-pointer">
+                <div className="w-10 h-10 rounded-full bg-black/50 flex items-center justify-center">
+                  {short.sourceType === 'youtube' ? <Copy className="w-4 h-4" /> : <Share2 className="w-5 h-5" />}
+                </div>
+                <span className="text-[11px] font-mono-num">{short.shareCount || 0}</span>
+              </button>
             </div>
-            <span className="text-[11px] font-mono-num">{short.shareCount || 0}</span>
-          </button>
-        </div>
-      </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

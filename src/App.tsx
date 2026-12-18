@@ -62,7 +62,9 @@ import {
 import { useLanguage } from './i18n';
 import {
   AdCampaign,
+  AdNetworksConfig,
   AdPackage,
+  AdRevenueConfig,
   BlockItem,
   FriendshipItem,
   GroupItem,
@@ -78,6 +80,13 @@ import {
   UserPrivateInfo,
   UserProfile,
 } from './types';
+import {
+  DEFAULT_AD_NETWORKS_CONFIG,
+  DEFAULT_AD_REVENUE_CONFIG,
+  isCampaignActive,
+  mergeAdNetworksConfig,
+  mergeAdRevenueConfig,
+} from './adUtils';
 import { sortByNewest } from './utils';
 import { AdminPanelView } from './components/AdminPanelView';
 import { AdsManagerView } from './components/AdsManagerView';
@@ -98,6 +107,7 @@ import {
 } from './components/SettingsAndHelpView';
 import { Modal, ToastContainer, ToastMessage, UserAvatar, VerifiedBadge } from './components/SharedUI';
 import { ShortsView } from './components/ShortsView';
+import { SponsoredAdSlot } from './components/SponsoredAdSlot';
 
 function ProfileRoute({
   currentUser,
@@ -278,6 +288,12 @@ export default function App() {
     requiredViews: 100,
     requiredPosts: 3,
   });
+  const [adNetworksConfig, setAdNetworksConfig] = useState<AdNetworksConfig>(
+    DEFAULT_AD_NETWORKS_CONFIG
+  );
+  const [adRevenueConfig, setAdRevenueConfig] = useState<AdRevenueConfig>(
+    DEFAULT_AD_REVENUE_CONFIG
+  );
 
   // Search & deep link modal state
   const [searchQuery, setSearchQuery] = useState(() => {
@@ -697,6 +713,34 @@ export default function App() {
       )
     );
 
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'settings', 'adNetworks'),
+        (snap) => {
+          if (snap.exists()) {
+            setAdNetworksConfig(mergeAdNetworksConfig(snap.data() as Partial<AdNetworksConfig>));
+          } else {
+            setAdNetworksConfig(DEFAULT_AD_NETWORKS_CONFIG);
+          }
+        },
+        (err) => handleFirestoreError(err, OperationType.GET, 'settings/adNetworks')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'settings', 'adRevenueConfig'),
+        (snap) => {
+          if (snap.exists()) {
+            setAdRevenueConfig(mergeAdRevenueConfig(snap.data() as Partial<AdRevenueConfig>));
+          } else {
+            setAdRevenueConfig(DEFAULT_AD_REVENUE_CONFIG);
+          }
+        },
+        (err) => handleFirestoreError(err, OperationType.GET, 'settings/adRevenueConfig')
+      )
+    );
+
     return () => {
       unsubs.forEach((u) => u());
     };
@@ -756,6 +800,11 @@ export default function App() {
   const friendUsers = useMemo(
     () => allUsers.filter((u) => friendIds.has(u.uid) && !blockedIds.has(u.uid)),
     [allUsers, friendIds, blockedIds]
+  );
+
+  const activeApprovedAds = useMemo(
+    () => approvedAds.filter((ad) => isCampaignActive(ad)),
+    [approvedAds]
   );
 
   // Route Navigation Handlers
@@ -1143,7 +1192,9 @@ export default function App() {
                   posts={posts}
                   stories={stories}
                   shorts={shorts}
-                  approvedAds={approvedAds}
+                  approvedAds={activeApprovedAds}
+                  adNetworksConfig={adNetworksConfig}
+                  adRevenueConfig={adRevenueConfig}
                   friendIds={friendIds}
                   blockedIds={blockedIds}
                   savedIds={savedIds}
@@ -1165,7 +1216,11 @@ export default function App() {
               element={
                 <ShortsView
                   shorts={shorts}
+                  allUsers={allUsers}
                   currentUser={currentUser}
+                  approvedAds={activeApprovedAds}
+                  adNetworksConfig={adNetworksConfig}
+                  adRevenueConfig={adRevenueConfig}
                   isAdmin={isAdmin}
                   onOpenProfile={handleOpenProfile}
                   onToast={onToast}
@@ -1449,6 +1504,8 @@ export default function App() {
                     adPackages={adPackages}
                     paymentConfig={paymentConfig}
                     monetizationConfig={monetizationConfig}
+                    adNetworksConfig={adNetworksConfig}
+                    adRevenueConfig={adRevenueConfig}
                     onToast={onToast}
                   />
                 ) : (
@@ -1541,25 +1598,13 @@ export default function App() {
         {/* Right Desktop Sidebar (on Feed) */}
         {pathname === '/' && (
           <aside className="hidden xl:flex flex-col w-64 shrink-0 sticky top-18 space-y-4">
-            {/* Sponsored Spotlight */}
-            {approvedAds.length > 0 && (
-              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-2">
-                <div className="text-xs font-bold text-slate-400">স্পন্সরড বিজ্ঞাপন</div>
-                <div className="text-sm font-bold text-slate-900 dark:text-white">
-                  {approvedAds[0].title}
-                </div>
-                {approvedAds[0].mediaURL && (
-                  <img
-                    src={approvedAds[0].mediaURL}
-                    alt={approvedAds[0].title}
-                    className="w-full h-32 rounded-xl object-cover"
-                  />
-                )}
-                {approvedAds[0].description && (
-                  <p className="text-xs text-slate-500 line-clamp-2">{approvedAds[0].description}</p>
-                )}
-              </div>
-            )}
+            {/* Sponsored Spotlight Waterfall (User Paid Ads -> Fallback Ad Networks) */}
+            <SponsoredAdSlot
+              variant="sidebar"
+              approvedAds={activeApprovedAds}
+              adNetworksConfig={adNetworksConfig}
+              slotIndex={0}
+            />
 
             {/* Contacts / Quick Chat */}
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-2.5">
@@ -1709,6 +1754,9 @@ export default function App() {
             isSaved={savedIds.has(sharedPostPreview.id)}
             hideReactionCounts={privateInfo?.settings?.hideReactionCounts}
             moderationBadWords={privateInfo?.settings?.moderationBadWords}
+            approvedAds={activeApprovedAds}
+            adNetworksConfig={adNetworksConfig}
+            adRevenueConfig={adRevenueConfig}
             onOpenProfile={(uid) => {
               setSharedPostPreview(null);
               handleOpenProfile(uid);

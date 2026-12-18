@@ -372,6 +372,67 @@ export interface MonetizationConfig {
   updatedAt?: unknown;
 }
 
+export type FallbackAdNetworkType = 'none' | 'adsterra' | 'startio' | 'custom';
+
+export interface AdsterraNetworkConfig {
+  enabled: boolean;
+  placementType: 'banner' | 'native' | 'direct_link';
+  scriptTag: string;
+  iframeSrc: string;
+  bannerImageUrl: string;
+  clickUrl: string;
+  title: string;
+  description: string;
+}
+
+export interface StartioNetworkConfig {
+  enabled: boolean;
+  appId: string;
+  placementTag: string;
+  scriptCode: string;
+  bannerImageUrl: string;
+  clickUrl: string;
+  title: string;
+  description: string;
+}
+
+export interface CustomAdNetworkConfig {
+  enabled: boolean;
+  zoneId: string;
+  htmlScript: string;
+  bannerImageUrl: string;
+  clickUrl: string;
+  title: string;
+  description: string;
+}
+
+export interface AdNetworksConfig {
+  activeFallbackNetwork: FallbackAdNetworkType;
+  adsterra: AdsterraNetworkConfig;
+  startio: StartioNetworkConfig;
+  custom: CustomAdNetworkConfig;
+  // Start.io Video Ads configuration (Shorts & Video Player pre-roll / interstitial)
+  startioVideoEnabled: boolean;
+  startioAppId: string;
+  startioPlacementId: string;
+  startioVideoTagUrl: string;
+  startioEmbedHtml: string;
+  startioVideoFallbackMediaUrl?: string;
+  startioVideoClickUrl?: string;
+  startioVideoTitle?: string;
+  videoAdFrequency: number;
+  skipAfterSeconds: number;
+  updatedAt?: unknown;
+}
+
+export interface AdRevenueConfig {
+  ratePerViewPost: number;
+  ratePerViewVideo: number;
+  ratePerViewShort: number;
+  minUniqueWatchMs: number;
+  updatedAt?: unknown;
+}
+
 export interface MonetizationApplication {
   id: string;
   userId: string;

@@ -432,7 +432,7 @@ export function CreatorDashboardView({
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
           {[
             { id: 'insights', label: 'পারফরম্যান্স ও ইনসাইটস' },
-            { id: 'monetization', label: 'মনিটাইজেশন (৫০/৫০)' },
+            { id: 'monetization', label: 'মনিটাইজেশন' },
             { id: 'verification', label: 'ব্লু ব্যাজ ভেরিফিকেশন' },
             { id: 'tools', label: 'প্রয়োজনীয় টুলস' },
             { id: 'guidance', label: 'গাইডলাইন ও সাহায্য' },
@@ -507,10 +507,10 @@ export function CreatorDashboardView({
               <div>
                 <h3 className="text-base font-bold flex items-center gap-2">
                   <Coins className="w-5 h-5 text-amber-500" />
-                  <span>মনিটাইজেশন প্রোগ্রাম ও যোগ্যতা (৫০% / ৫০% রেভিনিউ শেয়ার)</span>
+                  <span>মনিটাইজেশন প্রোগ্রাম ও যোগ্যতা</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  টার্গেট পূরণ হলে আপনার পোস্ট ও ভিডিওতে বিজ্ঞাপন চলবে এবং আয়ের ৫০% আপনার ওয়ালেটে যুক্ত হবে।
+                  টার্গেট পূরণ হলে আপনার পোস্ট, ভিডিও ও শর্টসে বিজ্ঞাপন চলবে এবং ভিউ অনুযায়ী আয় আপনার ওয়ালেটে যুক্ত হবে।
                 </p>
               </div>
               <span
@@ -622,7 +622,7 @@ export function CreatorDashboardView({
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold flex items-center gap-2">
                 <Wallet className="w-4 h-4 text-emerald-600" />
-                <span>টাকা উত্তোলন ও আয়ের হিসাব (৫০% ক্রিয়েটর শেয়ার)</span>
+                <span>টাকা উত্তোলন ও আয়ের হিসাব</span>
               </h3>
               <span className="text-sm font-bold text-emerald-600 font-mono-num">
                 উত্তোলনযোগ্য: ৳ {availableBalance.toFixed(2)}

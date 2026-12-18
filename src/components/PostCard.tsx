@@ -37,12 +37,21 @@ import {
 import { db, deleteMediaBatch, handleFirestoreError, OperationType } from '../firebase';
 import {
   AdCampaign,
+  AdNetworksConfig,
+  AdRevenueConfig,
   PostComment,
   PostItem,
   PostReaction,
   ReactionType,
   UserProfile,
 } from '../types';
+import {
+  DEFAULT_AD_REVENUE_CONFIG,
+  hasAnyActiveAdSource,
+  recordMonetizedAdImpression,
+  resolveActiveFallbackAd,
+  resolveVideoAdSlot,
+} from '../adUtils';
 import {
   extractYouTubeId,
   formatRelativeTime,
@@ -51,6 +60,7 @@ import {
   sortByNewest,
 } from '../utils';
 import { Modal, UserAvatar, VerifiedBadge } from './SharedUI';
+import { VideoAdOverlay } from './VideoAdOverlay';
 
 interface PostCardProps {
   post: PostItem;
@@ -60,6 +70,8 @@ interface PostCardProps {
   hideReactionCounts?: boolean;
   moderationBadWords?: string[];
   approvedAds?: AdCampaign[];
+  adNetworksConfig?: AdNetworksConfig | null;
+  adRevenueConfig?: AdRevenueConfig | null;
   isSaved?: boolean;
   onOpenProfile: (uid: string) => void;
   onToggleSave?: (post: PostItem) => void;
@@ -75,6 +87,8 @@ export function PostCard({
   hideReactionCounts,
   moderationBadWords = [],
   approvedAds = [],
+  adNetworksConfig = null,
+  adRevenueConfig = null,
   isSaved = false,
   onOpenProfile,
   onToggleSave,
@@ -111,6 +125,13 @@ export function PostCard({
 
   const viewTrackedRef = useRef(false);
   const longPressTimer = useRef<number | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [preRollActive, setPreRollActive] = useState(false);
+  const [preRollFinished, setPreRollFinished] = useState(false);
+  const preRollVideoAd = React.useMemo(
+    () => resolveVideoAdSlot(approvedAds, adNetworksConfig, 0),
+    [approvedAds, adNetworksConfig]
+  );
 
   const authorProfile = allUsers.find((u) => u.uid === post.authorId);
   const isAuthorVerified = Boolean(post.authorVerified || authorProfile?.isVerified);
@@ -136,29 +157,48 @@ export function PostCard({
     return unsub;
   }, [post.id, currentUser.uid]);
 
-  // Increment real view counter once per mount session + record 50/50 monetized ad impression if applicable
+  // Increment real view counter once per mount session + record deduplicated monetized ad impression
   useEffect(() => {
-    if (viewTrackedRef.current) return;
-    viewTrackedRef.current = true;
-    const postRef = doc(db, 'posts', post.id);
-    updateDoc(postRef, {
-      viewsCount: increment(1),
-      updatedAt: serverTimestamp(),
-    }).catch(() => undefined);
-
-    if (isAuthorMonetized && approvedAds.length > 0 && post.authorId !== currentUser.uid) {
-      const adRevenueAmount = 1.0; // BDT 1.00 simulated CPM unit split 50/50
-      addDoc(collection(db, 'adminRevenue'), {
-        sourceType: 'ad_impression',
-        creatorId: post.authorId,
-        postId: post.id,
-        totalAmount: adRevenueAmount,
-        creatorShare: adRevenueAmount * 0.5,
-        platformShare: adRevenueAmount * 0.5,
-        createdAt: serverTimestamp(),
+    if (!viewTrackedRef.current) {
+      viewTrackedRef.current = true;
+      const postRef = doc(db, 'posts', post.id);
+      updateDoc(postRef, {
+        viewsCount: increment(1),
+        updatedAt: serverTimestamp(),
       }).catch(() => undefined);
     }
-  }, [post.id, post.authorId, isAuthorMonetized, approvedAds.length, currentUser.uid]);
+
+    const canServeAd = hasAnyActiveAdSource(approvedAds, adNetworksConfig);
+    if (!isAuthorMonetized || !canServeAd || post.authorId === currentUser.uid) {
+      return;
+    }
+
+    const cfg = adRevenueConfig || DEFAULT_AD_REVENUE_CONFIG;
+    const dwellMs = Math.min(Math.max(Number(cfg.minUniqueWatchMs) || 3000, 1000), 5000);
+    const contentType: 'post' | 'video' | 'short' =
+      post.mediaType === 'short' ? 'short' : post.mediaType === 'video' ? 'video' : 'post';
+
+    const timer = window.setTimeout(() => {
+      void recordMonetizedAdImpression({
+        viewerUid: currentUser.uid,
+        creatorId: post.authorId,
+        contentId: post.id,
+        contentType,
+        revenueConfig: cfg,
+      });
+    }, dwellMs);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    post.id,
+    post.authorId,
+    post.mediaType,
+    isAuthorMonetized,
+    approvedAds,
+    adNetworksConfig,
+    adRevenueConfig,
+    currentUser.uid,
+  ]);
 
   // Load comments when expanded
   useEffect(() => {
@@ -462,6 +502,8 @@ export function PostCard({
 
   const ytId = post.linkUrl ? extractYouTubeId(post.linkUrl) : null;
   const activeMonetizedAd = isAuthorMonetized && approvedAds.length > 0 ? approvedAds[0] : null;
+  const activeFallbackMonetizedAd =
+    isAuthorMonetized && !activeMonetizedAd ? resolveActiveFallbackAd(adNetworksConfig) : null;
   const topReactions = Object.entries(post.reactionCounts || {})
     .filter(([, count]) => (count || 0) > 0)
     .sort((a, b) => (b[1] || 0) - (a[1] || 0))
@@ -658,16 +700,45 @@ export function PostCard({
         </div>
       )}
 
-      {/* Media: Video */}
+      {/* Media: Video (with Pre-Roll Ad Overlay Waterfall) */}
       {(post.mediaType === 'video' || post.mediaType === 'short') && post.mediaURL && (
-        <div className="mt-2 bg-black">
-          <video
-            src={post.mediaURL}
-            controls
-            playsInline
-            preload="metadata"
-            className="w-full max-h-[500px] mx-auto"
-          />
+        <div className="mt-2 bg-black relative">
+          {preRollActive && preRollVideoAd ? (
+            <VideoAdOverlay
+              adSlot={preRollVideoAd}
+              onComplete={(qualified) => {
+                setPreRollActive(false);
+                setPreRollFinished(true);
+                window.setTimeout(() => {
+                  videoRef.current?.play().catch(() => undefined);
+                }, 40);
+                if (qualified && isAuthorMonetized && post.authorId !== currentUser.uid) {
+                  void recordMonetizedAdImpression({
+                    viewerUid: currentUser.uid,
+                    creatorId: post.authorId,
+                    contentId: post.id,
+                    contentType: post.mediaType === 'short' ? 'short' : 'video',
+                    revenueConfig: adRevenueConfig || DEFAULT_AD_REVENUE_CONFIG,
+                  });
+                }
+              }}
+            />
+          ) : (
+            <video
+              ref={videoRef}
+              src={post.mediaURL}
+              controls
+              playsInline
+              preload="metadata"
+              onPlay={(e) => {
+                if (!preRollFinished && preRollVideoAd) {
+                  e.currentTarget.pause();
+                  setPreRollActive(true);
+                }
+              }}
+              className="w-full max-h-[500px] mx-auto"
+            />
+          )}
         </div>
       )}
 
@@ -747,23 +818,30 @@ export function PostCard({
         </div>
       )}
 
-      {/* Monetized Creator In-Post Ad Display (50/50 Revenue Share) */}
-      {activeMonetizedAd && (
+      {/* Monetized Creator In-Post Ad Display (User Ad -> Fallback Ad Network) */}
+      {(activeMonetizedAd || activeFallbackMonetizedAd) && (
         <div className="mt-3 mx-4 rounded-xl border border-[#0866FF]/20 bg-[#0866FF]/5 p-3 flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-[11px] font-semibold text-[#0866FF]">স্পন্সরড বিজ্ঞাপন · ৫০/৫০ ক্রিয়েটর রেভিনিউ</div>
-            <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
-              {activeMonetizedAd.title}
+            <div className="text-[11px] font-semibold text-[#0866FF]">
+              স্পন্সরড বিজ্ঞাপন
+              {!activeMonetizedAd && activeFallbackMonetizedAd
+                ? ` · ${activeFallbackMonetizedAd.networkLabel}`
+                : ''}
             </div>
-            {activeMonetizedAd.description && (
+            <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+              {activeMonetizedAd ? activeMonetizedAd.title : activeFallbackMonetizedAd?.title}
+            </div>
+            {(activeMonetizedAd?.description || activeFallbackMonetizedAd?.description) && (
               <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-1">
-                {activeMonetizedAd.description}
+                {activeMonetizedAd ? activeMonetizedAd.description : activeFallbackMonetizedAd?.description}
               </p>
             )}
           </div>
-          {activeMonetizedAd.targetUrl && (
+          {(activeMonetizedAd?.targetUrl || activeFallbackMonetizedAd?.clickUrl) && (
             <a
-              href={normalizeUrl(activeMonetizedAd.targetUrl)}
+              href={normalizeUrl(
+                activeMonetizedAd?.targetUrl || activeFallbackMonetizedAd?.clickUrl || ''
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="shrink-0 px-3 py-1.5 rounded-full bg-[#0866FF] text-white text-xs font-semibold hover:bg-[#0756D6]"

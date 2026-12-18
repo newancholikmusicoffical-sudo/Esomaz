@@ -37,9 +37,12 @@ import {
 } from '../firebase';
 import {
   AdCampaign,
+  AdNetworksConfig,
   AdPackage,
   AdPaymentRecord,
+  AdRevenueConfig,
   AdminRevenueEntry,
+  FallbackAdNetworkType,
   GroupItem,
   MarketplaceItem,
   MediaConfig,
@@ -56,6 +59,12 @@ import {
   VerificationRequest,
   WithdrawalRequest,
 } from '../types';
+import {
+  DEFAULT_AD_NETWORKS_CONFIG,
+  DEFAULT_AD_REVENUE_CONFIG,
+  mergeAdNetworksConfig,
+  mergeAdRevenueConfig,
+} from '../adUtils';
 import { sortByNewest } from '../utils';
 import { UserAvatar, VerifiedBadge } from './SharedUI';
 
@@ -84,6 +93,8 @@ export function AdminPanelView({
   adPackages,
   paymentConfig,
   monetizationConfig,
+  adNetworksConfig,
+  adRevenueConfig,
   onToast,
 }: {
   currentUser: UserProfile;
@@ -97,6 +108,8 @@ export function AdminPanelView({
   adPackages: AdPackage[];
   paymentConfig: PaymentConfig | null;
   monetizationConfig: MonetizationConfig;
+  adNetworksConfig?: AdNetworksConfig;
+  adRevenueConfig?: AdRevenueConfig;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -147,6 +160,26 @@ export function AdminPanelView({
   const [cloudinaryCloudName, setCloudinaryCloudName] = useState('');
   const [cloudinaryUploadPreset, setCloudinaryUploadPreset] = useState('');
 
+  // Admin-controlled view payout rates (settings/adRevenueConfig)
+  const [ratePost, setRatePost] = useState(
+    String((adRevenueConfig || DEFAULT_AD_REVENUE_CONFIG).ratePerViewPost)
+  );
+  const [rateVideo, setRateVideo] = useState(
+    String((adRevenueConfig || DEFAULT_AD_REVENUE_CONFIG).ratePerViewVideo)
+  );
+  const [rateShort, setRateShort] = useState(
+    String((adRevenueConfig || DEFAULT_AD_REVENUE_CONFIG).ratePerViewShort)
+  );
+  const [minUniqueWatchMs, setMinUniqueWatchMs] = useState(
+    String((adRevenueConfig || DEFAULT_AD_REVENUE_CONFIG).minUniqueWatchMs)
+  );
+
+  // Fallback Ad Networks form state (settings/adNetworks)
+  const [netForm, setNetForm] = useState<AdNetworksConfig>(() =>
+    mergeAdNetworksConfig(adNetworksConfig)
+  );
+  const [savingRateNet, setSavingRateNet] = useState(false);
+
   useEffect(() => {
     setBkashNum(paymentConfig?.bkashNumber || '');
     setNagadNum(paymentConfig?.nagadNumber || '');
@@ -161,6 +194,18 @@ export function AdminPanelView({
     setReqViews(String(monetizationConfig.requiredViews));
     setReqPosts(String(monetizationConfig.requiredPosts));
   }, [monetizationConfig]);
+
+  useEffect(() => {
+    const merged = mergeAdRevenueConfig(adRevenueConfig);
+    setRatePost(String(merged.ratePerViewPost));
+    setRateVideo(String(merged.ratePerViewVideo));
+    setRateShort(String(merged.ratePerViewShort));
+    setMinUniqueWatchMs(String(merged.minUniqueWatchMs));
+  }, [adRevenueConfig]);
+
+  useEffect(() => {
+    setNetForm(mergeAdNetworksConfig(adNetworksConfig));
+  }, [adNetworksConfig]);
 
   useEffect(() => {
     const subs = [
@@ -493,6 +538,76 @@ export function AdminPanelView({
     }
   };
 
+  const saveAdRatesAndNetworks = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingRateNet(true);
+    try {
+      const parsedPost = Math.max(0, Math.min(50, Number(ratePost) || 0));
+      const parsedVideo = Math.max(0, Math.min(50, Number(rateVideo) || 0));
+      const parsedShort = Math.max(0, Math.min(50, Number(rateShort) || 0));
+      const parsedWatchMs = Math.max(1000, Number(minUniqueWatchMs) || 30000);
+
+      await Promise.all([
+        setDoc(doc(db, 'settings', 'adRevenueConfig'), {
+          ratePerViewPost: parsedPost,
+          ratePerViewVideo: parsedVideo,
+          ratePerViewShort: parsedShort,
+          minUniqueWatchMs: parsedWatchMs,
+          updatedAt: serverTimestamp(),
+        }),
+        setDoc(doc(db, 'settings', 'adNetworks'), {
+          activeFallbackNetwork: netForm.activeFallbackNetwork,
+          adsterra: {
+            enabled: Boolean(netForm.adsterra.enabled),
+            placementType: netForm.adsterra.placementType || 'banner',
+            scriptTag: netForm.adsterra.scriptTag.trim(),
+            iframeSrc: netForm.adsterra.iframeSrc.trim(),
+            bannerImageUrl: netForm.adsterra.bannerImageUrl.trim(),
+            clickUrl: netForm.adsterra.clickUrl.trim(),
+            title: netForm.adsterra.title.trim(),
+            description: netForm.adsterra.description.trim(),
+          },
+          startio: {
+            enabled: Boolean(netForm.startio.enabled),
+            appId: netForm.startio.appId.trim(),
+            placementTag: netForm.startio.placementTag.trim(),
+            scriptCode: netForm.startio.scriptCode.trim(),
+            bannerImageUrl: netForm.startio.bannerImageUrl.trim(),
+            clickUrl: netForm.startio.clickUrl.trim(),
+            title: netForm.startio.title.trim(),
+            description: netForm.startio.description.trim(),
+          },
+          custom: {
+            enabled: Boolean(netForm.custom.enabled),
+            zoneId: netForm.custom.zoneId.trim(),
+            htmlScript: netForm.custom.htmlScript.trim(),
+            bannerImageUrl: netForm.custom.bannerImageUrl.trim(),
+            clickUrl: netForm.custom.clickUrl.trim(),
+            title: netForm.custom.title.trim(),
+            description: netForm.custom.description.trim(),
+          },
+          startioVideoEnabled: Boolean(netForm.startioVideoEnabled),
+          startioAppId: netForm.startioAppId.trim(),
+          startioPlacementId: netForm.startioPlacementId.trim(),
+          startioVideoTagUrl: netForm.startioVideoTagUrl.trim(),
+          startioEmbedHtml: netForm.startioEmbedHtml.trim(),
+          startioVideoFallbackMediaUrl: (netForm.startioVideoFallbackMediaUrl || '').trim(),
+          startioVideoClickUrl: (netForm.startioVideoClickUrl || '').trim(),
+          startioVideoTitle: (netForm.startioVideoTitle || '').trim(),
+          videoAdFrequency: Math.max(1, Number(netForm.videoAdFrequency) || 2),
+          skipAfterSeconds: Math.max(1, Number(netForm.skipAfterSeconds) || 5),
+          updatedAt: serverTimestamp(),
+        }),
+      ]);
+
+      onToast('success', 'অ্যাড ভিউ রেট ও ফলব্যাক নেটওয়ার্ক সেটিংস সেভ হয়েছে!');
+    } catch {
+      onToast('error', 'রেট ও অ্যাড নেটওয়ার্ক সেটিংস সেভ করা যায়নি।');
+    } finally {
+      setSavingRateNet(false);
+    }
+  };
+
   const handleMonetizationDecision = async (
     app: MonetizationApplication,
     status: 'approved' | 'rejected'
@@ -804,47 +919,560 @@ export function AdminPanelView({
         )}
 
         {tab === 'ads' && (
-          <div className="space-y-3">
-            <h2 className="text-base font-bold">অ্যাড ক্যাম্পেইন ও পেমেন্ট ভেরিফিকেশন</h2>
-            {allAds.length === 0 ? (
-              <p className="text-xs text-slate-500">কোনো বিজ্ঞাপন জমা পড়েনি।</p>
-            ) : (
-              allAds.map((ad) => {
-                const payment = adPayments.find((p) => p.adId === ad.id);
-                return (
-                  <div key={ad.id} className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-bold">{ad.title}</span>
-                      <span className="font-bold uppercase text-[#0866FF]">{ad.status}</span>
-                    </div>
-                    <div className="text-slate-500">
-                      বিজ্ঞাপনদাতা: {ad.advertiserName} · বাজেট: ৳{ad.budget} ({ad.durationDays} দিন) · {ad.paymentMethod.toUpperCase()}
-                    </div>
-                    {payment && (
-                      <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800 font-mono-num">
-                        সেন্ডার: {payment.senderNumber} · TrxID: <strong>{payment.trxId}</strong>
+          <div className="space-y-6">
+            <div className="space-y-3">
+              <h2 className="text-base font-bold">অ্যাড ক্যাম্পেইন ও পেমেন্ট ভেরিফিকেশন</h2>
+              {allAds.length === 0 ? (
+                <p className="text-xs text-slate-500">কোনো বিজ্ঞাপন জমা পড়েনি।</p>
+              ) : (
+                allAds.map((ad) => {
+                  const payment = adPayments.find((p) => p.adId === ad.id);
+                  return (
+                    <div key={ad.id} className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-bold">{ad.title}</span>
+                        <span className="font-bold uppercase text-[#0866FF]">{ad.status}</span>
                       </div>
-                    )}
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleAdDecision(ad, 'approved')}
-                        className="px-3.5 py-1.5 rounded-full bg-emerald-600 text-white font-bold flex items-center gap-1"
-                      >
-                        <Check className="w-3.5 h-3.5" /> অনুমোদন
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleAdDecision(ad, 'rejected')}
-                        className="px-3.5 py-1.5 rounded-full bg-rose-600 text-white font-bold flex items-center gap-1"
-                      >
-                        <X className="w-3.5 h-3.5" /> বাতিল
-                      </button>
+                      <div className="text-slate-500">
+                        বিজ্ঞাপনদাতা: {ad.advertiserName} · বাজেট: ৳{ad.budget} ({ad.durationDays} দিন) · {ad.paymentMethod.toUpperCase()}
+                      </div>
+                      {payment && (
+                        <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800 font-mono-num">
+                          সেন্ডার: {payment.senderNumber} · TrxID: <strong>{payment.trxId}</strong>
+                        </div>
+                      )}
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleAdDecision(ad, 'approved')}
+                          className="px-3.5 py-1.5 rounded-full bg-emerald-600 text-white font-bold flex items-center gap-1"
+                        >
+                          <Check className="w-3.5 h-3.5" /> অনুমোদন
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAdDecision(ad, 'rejected')}
+                          className="px-3.5 py-1.5 rounded-full bg-rose-600 text-white font-bold flex items-center gap-1"
+                        >
+                          <X className="w-3.5 h-3.5" /> বাতিল
+                        </button>
+                      </div>
                     </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Rate & Fallback Ad Network Settings */}
+            <form
+              onSubmit={saveAdRatesAndNetworks}
+              className="space-y-4 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40"
+            >
+              <div>
+                <h3 className="text-sm font-bold">
+                  Rate & Network Settings (ভিউ পেআউট রেট ও ফলব্যাক অ্যাড নেটওয়ার্ক)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  সক্রিয় ইউজার অ্যাড না থাকলে অটোমেটিক অ্যাডস্টেরা (Adsterra), Start.io বা কাস্টম নেটওয়ার্ক চলবে এবং নিচের রেট অনুযায়ী ক্রিয়েটর আয় হিসাব হবে।
+                </p>
+              </div>
+
+              {/* View Payout Rates (settings/adRevenueConfig) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">
+                    পোস্ট অ্যাড রেট / ভিউ (৳)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    step="0.01"
+                    value={ratePost}
+                    onChange={(e) => setRatePost(e.target.value)}
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">
+                    ভিডিও অ্যাড রেট / ভিউ (৳)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    step="0.01"
+                    value={rateVideo}
+                    onChange={(e) => setRateVideo(e.target.value)}
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">
+                    শর্টস অ্যাড রেট / ভিউ (৳)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    step="0.01"
+                    value={rateShort}
+                    onChange={(e) => setRateShort(e.target.value)}
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">
+                    ডিডুপ্লিকেশন উইন্ডো (ms)
+                  </label>
+                  <input
+                    type="number"
+                    min={1000}
+                    step={1000}
+                    value={minUniqueWatchMs}
+                    onChange={(e) => setMinUniqueWatchMs(e.target.value)}
+                    className="w-full h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                </div>
+              </div>
+
+              {/* Active Fallback Network Selector (settings/adNetworks) */}
+              <div>
+                <label className="block text-xs font-bold mb-1.5">
+                  সক্রিয় ফলব্যাক অ্যাড নেটওয়ার্ক (Active Fallback Network)
+                </label>
+                <select
+                  value={netForm.activeFallbackNetwork}
+                  onChange={(e) =>
+                    setNetForm((prev) => ({
+                      ...prev,
+                      activeFallbackNetwork: e.target.value as FallbackAdNetworkType,
+                    }))
+                  }
+                  className="w-full sm:w-72 h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold"
+                >
+                  <option value="none">কোনটিই নয় (বন্ধ রাখুন)</option>
+                  <option value="adsterra">Adsterra (ব্যানার / নেটিভ / ডিরেক্ট লিঙ্ক)</option>
+                  <option value="startio">Start.io (ট্যাগ / ব্যানার)</option>
+                  <option value="custom">Custom Network (স্ক্রিপ্ট / জোন আইডি / ব্যানার)</option>
+                </select>
+              </div>
+
+              {/* Adsterra Config */}
+              <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-sm">Adsterra কনফিগারেশন</span>
+                  <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={netForm.adsterra.enabled}
+                      onChange={(e) =>
+                        setNetForm((prev) => ({
+                          ...prev,
+                          adsterra: { ...prev.adsterra, enabled: e.target.checked },
+                        }))
+                      }
+                    />
+                    <span>সক্রিয়</span>
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <select
+                    value={netForm.adsterra.placementType}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        adsterra: {
+                          ...prev.adsterra,
+                          placementType: e.target.value as 'banner' | 'native' | 'direct_link',
+                        },
+                      }))
+                    }
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  >
+                    <option value="banner">Banner / Iframe</option>
+                    <option value="native">Native Banner</option>
+                    <option value="direct_link">Direct Link / Card</option>
+                  </select>
+                  <input
+                    type="url"
+                    value={netForm.adsterra.iframeSrc}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        adsterra: { ...prev.adsterra, iframeSrc: e.target.value },
+                      }))
+                    }
+                    placeholder="Iframe URL (ঐচ্ছিক)"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="text"
+                    value={netForm.adsterra.title}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        adsterra: { ...prev.adsterra, title: e.target.value },
+                      }))
+                    }
+                    placeholder="ফলব্যাক কার্ড শিরোনাম"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="url"
+                    value={netForm.adsterra.clickUrl}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        adsterra: { ...prev.adsterra, clickUrl: e.target.value },
+                      }))
+                    }
+                    placeholder="Direct Link / Click URL (https://...)"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="url"
+                    value={netForm.adsterra.bannerImageUrl}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        adsterra: { ...prev.adsterra, bannerImageUrl: e.target.value },
+                      }))
+                    }
+                    placeholder="ব্যানার ছবি URL (ঐচ্ছিক)"
+                    className="sm:col-span-2 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <textarea
+                    rows={2}
+                    value={netForm.adsterra.scriptTag}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        adsterra: { ...prev.adsterra, scriptTag: e.target.value },
+                      }))
+                    }
+                    placeholder="Adsterra Script / Native HTML কোড (স্যান্ডবক্সড আইফ্রেমে চলবে)"
+                    className="sm:col-span-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-[11px]"
+                  />
+                </div>
+              </div>
+
+              {/* Start.io Config */}
+              <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-sm">Start.io কনফিগারেশন</span>
+                  <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={netForm.startio.enabled}
+                      onChange={(e) =>
+                        setNetForm((prev) => ({
+                          ...prev,
+                          startio: { ...prev.startio, enabled: e.target.checked },
+                        }))
+                      }
+                    />
+                    <span>সক্রিয়</span>
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    value={netForm.startio.appId}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        startio: { ...prev.startio, appId: e.target.value },
+                      }))
+                    }
+                    placeholder="Start.io App ID"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="text"
+                    value={netForm.startio.placementTag}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        startio: { ...prev.startio, placementTag: e.target.value },
+                      }))
+                    }
+                    placeholder="Placement / Tag ID"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="text"
+                    value={netForm.startio.title}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        startio: { ...prev.startio, title: e.target.value },
+                      }))
+                    }
+                    placeholder="ফলব্যাক কার্ড শিরোনাম"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="url"
+                    value={netForm.startio.clickUrl}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        startio: { ...prev.startio, clickUrl: e.target.value },
+                      }))
+                    }
+                    placeholder="Click URL (https://...)"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="url"
+                    value={netForm.startio.bannerImageUrl}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        startio: { ...prev.startio, bannerImageUrl: e.target.value },
+                      }))
+                    }
+                    placeholder="ফলব্যাক ব্যানার ছবি URL (ঐচ্ছিক)"
+                    className="sm:col-span-2 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <textarea
+                    rows={2}
+                    value={netForm.startio.scriptCode}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        startio: { ...prev.startio, scriptCode: e.target.value },
+                      }))
+                    }
+                    placeholder="Start.io HTML/JS ট্যাগ কোড"
+                    className="sm:col-span-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-[11px]"
+                  />
+                </div>
+              </div>
+
+              {/* Start.io Video Ads Config (Shorts & Video Player) */}
+              <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-[#0866FF]/30 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="font-bold text-sm text-[#0866FF]">
+                      Start.io Video Ads (ভিডিও ও শর্টস প্লেয়ার)
+                    </span>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      ইউজার পেইড ভিডিও অ্যাড না থাকলে ভিডিও প্লেয়ার ও শর্টসের মাঝে এই ভিডিও অ্যাড চলবে (ব্যর্থ হলে Adsterra/Custom fallback)।
+                    </p>
                   </div>
-                );
-              })
-            )}
+                  <label className="inline-flex items-center gap-2 font-semibold cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={netForm.startioVideoEnabled}
+                      onChange={(e) =>
+                        setNetForm((prev) => ({
+                          ...prev,
+                          startioVideoEnabled: e.target.checked,
+                        }))
+                      }
+                    />
+                    <span>ভিডিও অ্যাড সক্রিয়</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    value={netForm.startioAppId}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({ ...prev, startioAppId: e.target.value }))
+                    }
+                    placeholder="Start.io App ID / Account ID"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="text"
+                    value={netForm.startioPlacementId}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({ ...prev, startioPlacementId: e.target.value }))
+                    }
+                    placeholder="Start.io Placement ID / Ad Unit ID"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1 text-slate-500">
+                      Video Ad Frequency (প্রতি N শর্টস পরপর)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={netForm.videoAdFrequency}
+                      onChange={(e) =>
+                        setNetForm((prev) => ({
+                          ...prev,
+                          videoAdFrequency: Math.max(1, Number(e.target.value) || 1),
+                        }))
+                      }
+                      className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1 text-slate-500">
+                      Skip After Seconds (স্কিপ বাটন সময় - সেকেন্ড)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      value={netForm.skipAfterSeconds}
+                      onChange={(e) =>
+                        setNetForm((prev) => ({
+                          ...prev,
+                          skipAfterSeconds: Math.max(1, Number(e.target.value) || 5),
+                        }))
+                      }
+                      className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    />
+                  </div>
+                  <input
+                    type="url"
+                    value={netForm.startioVideoTagUrl}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({ ...prev, startioVideoTagUrl: e.target.value }))
+                    }
+                    placeholder="Start.io Video Tag / VAST XML / MP4 URL (ঐচ্ছিক)"
+                    className="sm:col-span-2 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="text"
+                    value={netForm.startioVideoTitle || ''}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({ ...prev, startioVideoTitle: e.target.value }))
+                    }
+                    placeholder="ভিডিও অ্যাড শিরোনাম (ঐচ্ছিক)"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="url"
+                    value={netForm.startioVideoClickUrl || ''}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({ ...prev, startioVideoClickUrl: e.target.value }))
+                    }
+                    placeholder="Click / Landing URL (https://...)"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="url"
+                    value={netForm.startioVideoFallbackMediaUrl || ''}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        startioVideoFallbackMediaUrl: e.target.value,
+                      }))
+                    }
+                    placeholder="ফলব্যাক ভিডিও (.mp4) বা ব্যানার ছবি URL (AdBlock/CORS fallback)"
+                    className="sm:col-span-2 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <textarea
+                    rows={2}
+                    value={netForm.startioEmbedHtml}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({ ...prev, startioEmbedHtml: e.target.value }))
+                    }
+                    placeholder="Start.io Embed HTML / WebView Script Snippet (ঐচ্ছিক)"
+                    className="sm:col-span-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-[11px]"
+                  />
+                </div>
+              </div>
+
+              {/* Custom Network Config */}
+              <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-sm">Custom Ad Network কনফিগারেশন</span>
+                  <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={netForm.custom.enabled}
+                      onChange={(e) =>
+                        setNetForm((prev) => ({
+                          ...prev,
+                          custom: { ...prev.custom, enabled: e.target.checked },
+                        }))
+                      }
+                    />
+                    <span>সক্রিয়</span>
+                  </label>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    value={netForm.custom.zoneId}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        custom: { ...prev.custom, zoneId: e.target.value },
+                      }))
+                    }
+                    placeholder="Zone / Slot ID"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="text"
+                    value={netForm.custom.title}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        custom: { ...prev.custom, title: e.target.value },
+                      }))
+                    }
+                    placeholder="কাস্টম অ্যাড শিরোনাম"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="url"
+                    value={netForm.custom.bannerImageUrl}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        custom: { ...prev.custom, bannerImageUrl: e.target.value },
+                      }))
+                    }
+                    placeholder="কাস্টম ব্যানার ছবি URL"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <input
+                    type="url"
+                    value={netForm.custom.clickUrl}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        custom: { ...prev.custom, clickUrl: e.target.value },
+                      }))
+                    }
+                    placeholder="কাস্টম Click URL (https://...)"
+                    className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  />
+                  <textarea
+                    rows={2}
+                    value={netForm.custom.htmlScript}
+                    onChange={(e) =>
+                      setNetForm((prev) => ({
+                        ...prev,
+                        custom: { ...prev.custom, htmlScript: e.target.value },
+                      }))
+                    }
+                    placeholder="কাস্টম HTML/JS স্ক্রিপ্ট ট্যাগ"
+                    className="sm:col-span-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-[11px]"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingRateNet}
+                className="px-6 h-10 rounded-full bg-[#0866FF] text-white text-xs font-bold disabled:opacity-60 cursor-pointer"
+              >
+                {savingRateNet ? 'সেভ হচ্ছে...' : 'রেট ও অ্যাড নেটওয়ার্ক সেভ করুন'}
+              </button>
+            </form>
           </div>
         )}
 
