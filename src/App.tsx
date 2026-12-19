@@ -32,9 +32,13 @@ import {
   BarChart3,
   Bell,
   Bookmark,
+  Calendar,
+  Clock,
   Film,
   Flag,
+  Gamepad2,
   Globe,
+  HeartHandshake,
   HelpCircle,
   Home,
   LayoutGrid,
@@ -43,12 +47,14 @@ import {
   Menu,
   MessageCircle,
   Moon,
+  Newspaper,
   PlusSquare,
   Search,
   Settings,
   Shield,
   ShoppingBag,
   Sun,
+  Tv,
   Users,
   UsersRound,
 } from 'lucide-react';
@@ -67,7 +73,9 @@ import {
   AdPackage,
   AdRevenueConfig,
   BlockItem,
+  EventItem,
   FriendshipItem,
+  FundraiserItem,
   GroupItem,
   MarketplaceItem,
   MonetizationConfig,
@@ -93,9 +101,18 @@ import { AdminPanelView } from './components/AdminPanelView';
 import { AdsManagerView } from './components/AdsManagerView';
 import { AuthScreen, ensureUserDocuments } from './components/AuthScreen';
 import { CreatorDashboardView } from './components/CreatorDashboardView';
+import {
+  EventsView,
+  FeedsFilterView,
+  FundraisersView,
+  GamingView,
+  MemoriesView,
+  WatchView,
+} from './components/ExploreFeaturesView';
 import { FeedView } from './components/FeedView';
 import { ChatView, FriendsView } from './components/FriendsAndChatView';
 import { MarketplaceView } from './components/MarketplaceView';
+import { MenuHubView } from './components/MenuHubView';
 import { PagesAndGroupsView } from './components/PagesAndGroupsView';
 import { PostCard } from './components/PostCard';
 import { ProfileView } from './components/ProfileView';
@@ -281,6 +298,8 @@ export default function App() {
   const [shorts, setShorts] = useState<ShortItem[]>([]);
   const [pages, setPages] = useState<PageItem[]>([]);
   const [groups, setGroups] = useState<GroupItem[]>([]);
+  const [events, setEvents] = useState<EventItem[]>([]);
+  const [fundraisers, setFundraisers] = useState<FundraiserItem[]>([]);
   const [marketplaceItems, setMarketplaceItems] = useState<MarketplaceItem[]>([]);
   const [adPackages, setAdPackages] = useState<AdPackage[]>([]);
   const [approvedAds, setApprovedAds] = useState<AdCampaign[]>([]);
@@ -327,7 +346,13 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
     const path = location.pathname;
     let subtitle = 'Home';
-    if (path.startsWith('/shorts')) subtitle = 'Shorts';
+    if (path.startsWith('/shorts')) subtitle = 'Reels / Shorts';
+    else if (path.startsWith('/watch')) subtitle = 'Watch / Video';
+    else if (path.startsWith('/feeds')) subtitle = 'Feeds';
+    else if (path.startsWith('/events')) subtitle = 'Events';
+    else if (path.startsWith('/fundraisers')) subtitle = 'Fundraisers';
+    else if (path.startsWith('/gaming')) subtitle = 'Gaming';
+    else if (path.startsWith('/memories')) subtitle = 'Memories';
     else if (path.startsWith('/friends')) subtitle = 'Friends';
     else if (path.startsWith('/chat')) subtitle = 'Messages';
     else if (path.startsWith('/notifications')) subtitle = 'Notifications';
@@ -377,6 +402,8 @@ export default function App() {
         setShorts([]);
         setPages([]);
         setGroups([]);
+        setEvents([]);
+        setFundraisers([]);
         setMarketplaceItems([]);
         setAdPackages([]);
         setApprovedAds([]);
@@ -804,6 +831,40 @@ export default function App() {
       )
     );
 
+    unsubs.push(
+      onSnapshot(
+        collection(db, 'events'),
+        (snap) => {
+          setEvents(
+            sortByNewest(
+              snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<EventItem, 'id'>),
+              }))
+            )
+          );
+        },
+        () => setEvents([])
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        collection(db, 'fundraisers'),
+        (snap) => {
+          setFundraisers(
+            sortByNewest(
+              snap.docs.map((d) => ({
+                id: d.id,
+                ...(d.data() as Omit<FundraiserItem, 'id'>),
+              }))
+            )
+          );
+        },
+        () => setFundraisers([])
+      )
+    );
+
     return () => {
       unsubs.forEach((u) => u());
     };
@@ -1102,11 +1163,17 @@ export default function App() {
 
   const leftNavItems: { to: string; label: string; icon: React.ReactNode; show?: boolean }[] = [
     { to: '/', label: t('home'), icon: <Home className="w-5 h-5 text-[#0866FF]" /> },
-    { to: '/shorts', label: t('shorts'), icon: <Film className="w-5 h-5 text-rose-500" /> },
+    { to: '/feeds', label: t('feeds'), icon: <Newspaper className="w-5 h-5 text-sky-500" /> },
+    { to: '/watch', label: t('watch'), icon: <Tv className="w-5 h-5 text-pink-600" /> },
+    { to: '/shorts', label: t('reels'), icon: <Film className="w-5 h-5 text-rose-500" /> },
     { to: '/friends', label: t('friends'), icon: <Users className="w-5 h-5 text-sky-600" /> },
     { to: '/chat', label: t('messages'), icon: <MessageCircle className="w-5 h-5 text-indigo-500" /> },
     { to: '/pages', label: t('pages'), icon: <Flag className="w-5 h-5 text-amber-600" /> },
     { to: '/groups', label: t('groups'), icon: <UsersRound className="w-5 h-5 text-teal-600" /> },
+    { to: '/events', label: t('events'), icon: <Calendar className="w-5 h-5 text-amber-500" /> },
+    { to: '/fundraisers', label: t('fundraisers'), icon: <HeartHandshake className="w-5 h-5 text-rose-500" /> },
+    { to: '/gaming', label: t('gaming'), icon: <Gamepad2 className="w-5 h-5 text-emerald-500" /> },
+    { to: '/memories', label: t('memories'), icon: <Clock className="w-5 h-5 text-indigo-400" /> },
     { to: '/marketplace', label: t('marketplace'), icon: <ShoppingBag className="w-5 h-5 text-emerald-600" /> },
     { to: '/ads', label: t('adsManager'), icon: <Megaphone className="w-5 h-5 text-orange-600" /> },
     { to: '/creator', label: t('creatorDashboard'), icon: <BarChart3 className="w-5 h-5 text-blue-600" /> },
@@ -1160,7 +1227,8 @@ export default function App() {
           <nav className="hidden md:flex items-center gap-1" aria-label="প্রধান নেভিগেশন">
             {[
               { to: '/', label: t('home'), icon: <Home className="w-5 h-5" /> },
-              { to: '/shorts', label: t('shorts'), icon: <Film className="w-5 h-5" /> },
+              { to: '/shorts', label: t('reels'), icon: <Film className="w-5 h-5" /> },
+              { to: '/watch', label: t('watch'), icon: <Tv className="w-5 h-5" /> },
               { to: '/friends', label: t('friends'), icon: <Users className="w-5 h-5" /> },
               { to: '/marketplace', label: t('marketplace'), icon: <ShoppingBag className="w-5 h-5" /> },
               { to: '/menu', label: t('menu'), icon: <LayoutGrid className="w-5 h-5" /> },
@@ -1644,79 +1712,126 @@ export default function App() {
             />
 
             <Route
+              path="/watch"
+              element={
+                <WatchView
+                  currentUser={currentUser}
+                  allUsers={allUsers}
+                  posts={posts}
+                  shorts={shorts}
+                  savedItems={savedItems}
+                  privateInfo={privateInfo}
+                  isAdmin={isAdmin}
+                  followingIds={followingIds}
+                  approvedAds={activeApprovedAds}
+                  adNetworksConfig={adNetworksConfig}
+                  adRevenueConfig={adRevenueConfig}
+                  onOpenProfile={handleOpenProfile}
+                  onOpenShorts={() => navigate('/shorts')}
+                  onToggleSave={handleToggleSave}
+                  onToggleFollowUser={handleToggleFollowUser}
+                  onBlockUser={handleBlockUser}
+                  onToast={onToast}
+                />
+              }
+            />
+
+            <Route
+              path="/events"
+              element={
+                <EventsView
+                  events={events}
+                  currentUser={currentUser}
+                  allUsers={allUsers}
+                  isAdmin={isAdmin}
+                  onOpenProfile={handleOpenProfile}
+                  onToast={onToast}
+                />
+              }
+            />
+
+            <Route
+              path="/fundraisers"
+              element={
+                <FundraisersView
+                  fundraisers={fundraisers}
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  onToast={onToast}
+                />
+              }
+            />
+
+            <Route
+              path="/gaming"
+              element={
+                <GamingView
+                  posts={posts}
+                  groups={groups}
+                  currentUser={currentUser}
+                  allUsers={allUsers}
+                  isAdmin={isAdmin}
+                  savedItems={savedItems}
+                  followingIds={followingIds}
+                  onOpenProfile={handleOpenProfile}
+                  onOpenGroup={(id) => navigate(`/groups/${id}`)}
+                  onOpenCreator={() => navigate('/creator')}
+                  onToggleSave={handleToggleSave}
+                  onToggleFollowUser={handleToggleFollowUser}
+                  onBlockUser={handleBlockUser}
+                  onToast={onToast}
+                />
+              }
+            />
+
+            <Route
+              path="/memories"
+              element={
+                <MemoriesView
+                  posts={posts}
+                  currentUser={currentUser}
+                  allUsers={allUsers}
+                  isAdmin={isAdmin}
+                  savedItems={savedItems}
+                  onOpenProfile={handleOpenProfile}
+                  onToggleSave={handleToggleSave}
+                  onBlockUser={handleBlockUser}
+                  onToast={onToast}
+                />
+              }
+            />
+
+            <Route
+              path="/feeds"
+              element={
+                <FeedsFilterView
+                  posts={posts}
+                  currentUser={currentUser}
+                  allUsers={allUsers}
+                  friendIds={friendIds}
+                  followingIds={followingIds}
+                  blockedIds={blockedIds}
+                  savedItems={savedItems}
+                  isAdmin={isAdmin}
+                  onOpenProfile={handleOpenProfile}
+                  onToggleSave={handleToggleSave}
+                  onToggleFollowUser={handleToggleFollowUser}
+                  onBlockUser={handleBlockUser}
+                  onToast={onToast}
+                />
+              }
+            />
+
+            <Route
               path="/menu"
               element={
-                <div className="space-y-4">
-                  {/* Profile card */}
-                  <Link
-                    to="/profile"
-                    className="w-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 flex items-center gap-3 text-left shadow-xs"
-                  >
-                    <UserAvatar
-                      src={currentUser.photoURL}
-                      name={currentUser.displayName}
-                      size={48}
-                      isOnline={currentUser.isOnline}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-base font-bold flex items-center gap-1.5">
-                        <span className="truncate">{currentUser.displayName}</span>
-                        <UserBadges user={currentUser} size={15} />
-                      </div>
-                      <div className="text-xs text-slate-500">View and edit your profile</div>
-                    </div>
-                  </Link>
-
-                  {/* Grid of all sections */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    {leftNavItems
-                      .filter((item) => item.show !== false && item.to !== '/')
-                      .map((item) => (
-                        <Link
-                          key={item.to}
-                          to={item.to}
-                          className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 flex flex-col items-start gap-2 hover:border-[#0866FF]/40 transition-colors text-left"
-                        >
-                          {item.icon}
-                          <span className="text-sm font-bold text-slate-900 dark:text-white">
-                            {item.label}
-                          </span>
-                        </Link>
-                      ))}
-
-                    <Link
-                      to="/settings/language"
-                      className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 flex flex-col items-start gap-2 hover:border-[#0866FF]/40 transition-colors text-left"
-                    >
-                      <Globe className="w-5 h-5 text-emerald-600" />
-                      <span className="text-sm font-bold">{t('language')}</span>
-                    </Link>
-
-                    <button
-                      type="button"
-                      onClick={handleToggleDarkMode}
-                      className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 flex flex-col items-start gap-2 hover:border-[#0866FF]/40 transition-colors text-left cursor-pointer"
-                    >
-                      {privateInfo?.settings?.darkMode === 'dark' ? (
-                        <Sun className="w-5 h-5 text-amber-400" />
-                      ) : (
-                        <Moon className="w-5 h-5 text-slate-600" />
-                      )}
-                      <span className="text-sm font-bold">
-                        {privateInfo?.settings?.darkMode === 'dark' ? 'লাইট মোড' : 'ডার্ক মোড'}
-                      </span>
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="w-full py-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-300 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    {t('logout')}
-                  </button>
-                </div>
+                <MenuHubView
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  isDark={privateInfo?.settings?.darkMode === 'dark'}
+                  onToggleDarkMode={handleToggleDarkMode}
+                  onLogout={handleLogout}
+                />
               }
             />
 

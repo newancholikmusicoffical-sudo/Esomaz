@@ -572,3 +572,39 @@ export interface SavedItem {
   snapshot?: Record<string, unknown>;
   createdAt?: unknown;
 }
+
+export interface EventItem {
+  id: string;
+  title: string;
+  description?: string;
+  hostId: string;
+  hostName: string;
+  hostPhoto?: string;
+  eventType: 'public' | 'private' | 'online';
+  category?: string;
+  location?: string;
+  dateTime: string;
+  coverURL?: string;
+  goingIds: string[];
+  interestedIds: string[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface FundraiserItem {
+  id: string;
+  title: string;
+  description?: string;
+  creatorId: string;
+  creatorName: string;
+  creatorPhoto?: string;
+  category: 'charity' | 'medical' | 'blood_donation' | 'crisis' | 'community' | 'climate';
+  goalAmount: number;
+  raisedAmount: number;
+  supportersCount: number;
+  coverURL?: string;
+  contactInfo?: string;
+  status: 'active' | 'completed' | 'closed';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}

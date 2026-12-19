@@ -1214,5 +1214,106 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(reqId);
     }
+
+    // =========================================================
+    // EVENTS (Public / Private / Online Events & RSVPs)
+    // =========================================================
+    function isValidEvent(data) {
+      return data.keys().hasAll(['title', 'hostId', 'hostName', 'eventType', 'dateTime', 'goingIds', 'interestedIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'title', 'description', 'hostId', 'hostName', 'hostPhoto',
+          'eventType', 'category', 'location', 'dateTime', 'coverURL',
+          'goingIds', 'interestedIds', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(data.title, 150)
+        && (!('description' in data) || isOptStr(data.description, 2000))
+        && isValidId(data.hostId)
+        && isNonEmptyStr(data.hostName, 100)
+        && (!('hostPhoto' in data) || isOptStr(data.hostPhoto, 150000))
+        && data.eventType in ['public', 'private', 'online']
+        && (!('category' in data) || isOptStr(data.category, 80))
+        && (!('location' in data) || isOptStr(data.location, 300))
+        && isNonEmptyStr(data.dateTime, 60)
+        && (!('coverURL' in data) || isOptStr(data.coverURL, 350000))
+        && data.goingIds is list && data.goingIds.size() <= 500
+        && data.interestedIds is list && data.interestedIds.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(eventId)
+        && isValidEvent(incoming())
+        && incoming().hostId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(eventId)
+        && isValidEvent(incoming())
+        && incoming().hostId == existing().hostId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || existing().hostId == request.auth.uid
+          || incoming().diff(existing()).affectedKeys().hasOnly(['goingIds', 'interestedIds', 'updatedAt'])
+        );
+      allow delete: if isSignedIn() && isValidId(eventId) && (existing().hostId == request.auth.uid || isAdmin());
+    }
+
+    // =========================================================
+    // FUNDRAISERS & SOCIAL GOOD
+    // =========================================================
+    function isValidFundraiser(data) {
+      return data.keys().hasAll(['title', 'creatorId', 'creatorName', 'category', 'goalAmount', 'raisedAmount', 'supportersCount', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'title', 'description', 'creatorId', 'creatorName', 'creatorPhoto',
+          'category', 'goalAmount', 'raisedAmount', 'supportersCount',
+          'coverURL', 'contactInfo', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(data.title, 150)
+        && (!('description' in data) || isOptStr(data.description, 2000))
+        && isValidId(data.creatorId)
+        && isNonEmptyStr(data.creatorName, 100)
+        && (!('creatorPhoto' in data) || isOptStr(data.creatorPhoto, 150000))
+        && data.category in ['charity', 'medical', 'blood_donation', 'crisis', 'community', 'climate']
+        && isNonNegNum(data.goalAmount)
+        && isNonNegNum(data.raisedAmount)
+        && isNonNegNum(data.supportersCount)
+        && (!('coverURL' in data) || isOptStr(data.coverURL, 350000))
+        && (!('contactInfo' in data) || isOptStr(data.contactInfo, 200))
+        && data.status in ['active', 'completed', 'closed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /fundraisers/{fundraiserId} {
+      allow get: if isSignedIn() && isValidId(fundraiserId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(fundraiserId)
+        && isValidFundraiser(incoming())
+        && incoming().creatorId == request.auth.uid
+        && incoming().raisedAmount == 0
+        && incoming().supportersCount == 0
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(fundraiserId)
+        && isValidFundraiser(incoming())
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || existing().creatorId == request.auth.uid
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['raisedAmount', 'supportersCount', 'updatedAt'])
+            && incoming().raisedAmount >= existing().raisedAmount
+            && incoming().supportersCount >= existing().supportersCount
+          )
+        );
+      allow delete: if isSignedIn() && isValidId(fundraiserId) && (existing().creatorId == request.auth.uid || isAdmin());
+    }
   }
 }

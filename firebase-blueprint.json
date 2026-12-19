@@ -546,6 +546,50 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["senderId", "receiverId", "targetType", "targetId", "status", "createdAt"]
+    },
+    "Event": {
+      "title": "Event",
+      "description": "Community, private, or online event with RSVP lists",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "hostId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "maxLength": 100 },
+        "hostPhoto": { "type": "string", "maxLength": 150000 },
+        "eventType": { "type": "string", "enum": ["public", "private", "online"] },
+        "category": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "maxLength": 300 },
+        "dateTime": { "type": "string", "maxLength": 60 },
+        "coverURL": { "type": "string", "maxLength": 350000 },
+        "goingIds": { "type": "array" },
+        "interestedIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "hostId", "hostName", "eventType", "dateTime", "goingIds", "interestedIds", "createdAt", "updatedAt"]
+    },
+    "Fundraiser": {
+      "title": "Fundraiser",
+      "description": "Social good fundraiser, blood donation, crisis response, or community campaign",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "creatorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "maxLength": 100 },
+        "creatorPhoto": { "type": "string", "maxLength": 150000 },
+        "category": { "type": "string", "enum": ["charity", "medical", "blood_donation", "crisis", "community", "climate"] },
+        "goalAmount": { "type": "number" },
+        "raisedAmount": { "type": "number" },
+        "supportersCount": { "type": "number" },
+        "coverURL": { "type": "string", "maxLength": 350000 },
+        "contactInfo": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["active", "completed", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "creatorId", "creatorName", "category", "goalAmount", "raisedAmount", "supportersCount", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -672,6 +716,14 @@
     "/fundRequests/{reqId}": {
       "schema": { "$ref": "#/entities/FundRequest" },
       "description": "Ad wallet fund top-up requests"
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/Event" },
+      "description": "Public, private, and online events"
+    },
+    "/fundraisers/{fundraiserId}": {
+      "schema": { "$ref": "#/entities/Fundraiser" },
+      "description": "Community fundraisers and social good campaigns"
     }
   }
 }

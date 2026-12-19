@@ -10,7 +10,7 @@ import {
   signInWithRedirect,
   updateProfile,
 } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, getDocFromServer, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { ArrowLeft, Eye, EyeOff, Loader2, Mail, Phone, ShieldCheck } from 'lucide-react';
 import {
   auth,
@@ -109,6 +109,16 @@ function LoginQrGraphic({ code }: { code: string }) {
   );
 }
 
+const inFlightEnsureUsers = new Map<string, Promise<void>>();
+
+async function getDocFresh(ref: ReturnType<typeof doc>) {
+  try {
+    return await getDocFromServer(ref);
+  } catch {
+    return await getDoc(ref);
+  }
+}
+
 export async function ensureUserDocuments(user: {
   uid: string;
   displayName: string | null;
@@ -116,109 +126,158 @@ export async function ensureUserDocuments(user: {
   photoURL: string | null;
   phoneNumber?: string | null;
 }) {
-  const userRef = doc(db, 'users', user.uid);
-  const privateRef = doc(db, 'users', user.uid, 'private', 'info');
-  const fallbackPhoneLabel = user.phoneNumber
-    ? `ব্যবহারকারী ${user.phoneNumber.slice(-4)}`
-    : 'Esomaz ব্যবহারকারী';
-  const displayName = (user.displayName || user.email?.split('@')[0] || fallbackPhoneLabel).trim();
-  const nameLower = displayName.toLowerCase();
-
-  try {
-    const snap = await getDoc(userRef);
-    if (!snap.exists()) {
-      await setDoc(userRef, {
-        uid: user.uid,
-        displayName,
-        nameLower,
-        username: (user.email?.split('@')[0] || user.uid.slice(0, 8)).toLowerCase().replace(/[^a-z0-9_]/g, ''),
-        photoURL: user.photoURL || '',
-        coverURL: '',
-        bio: '',
-        work: '',
-        education: '',
-        currentCity: '',
-        relationshipStatus: '',
-        linkedAccounts: {},
-        role: 'user',
-        isVerified: false,
-        isModerator: false,
-        isAdmin: false,
-        isPopular: false,
-        isBanned: false,
-        isProfileLocked: false,
-        monetizationStatus: 'none',
-        totalViews: 0,
-        followersCount: 0,
-        followingCount: 0,
-        friendsCount: 0,
-        isOnline: true,
-        lastSeen: serverTimestamp(),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(userRef, {
-        isOnline: true,
-        lastSeen: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+  const existingPromise = inFlightEnsureUsers.get(user.uid);
+  if (existingPromise) {
+    return existingPromise;
   }
 
-  try {
-    const privSnap = await getDoc(privateRef);
-    if (!privSnap.exists()) {
-      await setDoc(privateRef, {
-        uid: user.uid,
-        email: user.email || '',
-        phone: user.phoneNumber || '',
-        birthday: '',
-        walletBalance: 0,
-        earningsBalance: 0,
-        settings: {
-          darkMode: 'light',
-          language: 'bn',
-          defaultPrivacy: 'public',
-          friendRequestAudience: 'everyone',
-          friendsListPrivacy: 'public',
-          showOnlineStatus: true,
-          hideReactionCounts: false,
-          twoFactorEnabled: false,
-          loginAlerts: true,
-          savedLogin: true,
-          autoplayVideos: true,
-          videoQuality: 'auto',
-          soundsEnabled: true,
-          dailyTimeLimitMinutes: 0,
-          quietMode: false,
-          captionsEnabled: true,
-          reducedMotion: false,
-          reviewTags: false,
-          storyPrivacy: 'friends',
-          shortsDefaultAudience: 'public',
-          moderationBadWords: [],
-          notifLikes: true,
-          notifComments: true,
-          notifFriendRequests: true,
-          notifMessages: true,
-          notifEmail: true,
-          notifPush: true,
-        },
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else if (user.phoneNumber && !privSnap.data()?.phone) {
-      await updateDoc(privateRef, {
-        phone: user.phoneNumber,
-        updatedAt: serverTimestamp(),
-      });
+  const run = async () => {
+    const userRef = doc(db, 'users', user.uid);
+    const privateRef = doc(db, 'users', user.uid, 'private', 'info');
+    const fallbackPhoneLabel = user.phoneNumber
+      ? `ব্যবহারকারী ${user.phoneNumber.slice(-4)}`
+      : 'Esomaz ব্যবহারকারী';
+    const displayName = (user.displayName || user.email?.split('@')[0] || fallbackPhoneLabel)
+      .trim()
+      .slice(0, 100);
+    const nameLower = displayName.toLowerCase().slice(0, 100);
+    const rawUsername = (user.email?.split('@')[0] || user.uid.slice(0, 8))
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, '')
+      .slice(0, 60);
+    const safePhotoURL =
+      typeof user.photoURL === 'string' && user.photoURL.length <= 350000
+        ? user.photoURL
+        : '';
+
+    const presencePatch = {
+      isOnline: true,
+      lastSeen: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    try {
+      const snap = await getDocFresh(userRef);
+      if (!snap.exists()) {
+        try {
+          await setDoc(userRef, {
+            uid: user.uid,
+            displayName,
+            nameLower,
+            username: rawUsername,
+            photoURL: safePhotoURL,
+            coverURL: '',
+            bio: '',
+            work: '',
+            education: '',
+            currentCity: '',
+            relationshipStatus: '',
+            linkedAccounts: {},
+            role: 'user',
+            isVerified: false,
+            isModerator: false,
+            isAdmin: false,
+            isPopular: false,
+            isBanned: false,
+            isProfileLocked: false,
+            monetizationStatus: 'none',
+            totalViews: 0,
+            followersCount: 0,
+            followingCount: 0,
+            friendsCount: 0,
+            isOnline: true,
+            lastSeen: serverTimestamp(),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (createErr) {
+          // Handle race condition where the profile doc was created concurrently
+          const code = (createErr as { code?: string })?.code || '';
+          if (code === 'permission-denied' || code === 'already-exists') {
+            await updateDoc(userRef, presencePatch);
+          } else {
+            throw createErr;
+          }
+        }
+      } else {
+        await updateDoc(userRef, presencePatch);
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/private/info`);
-  }
+
+    try {
+      const privSnap = await getDocFresh(privateRef);
+      if (!privSnap.exists()) {
+        try {
+          await setDoc(privateRef, {
+            uid: user.uid,
+            email: (user.email || '').slice(0, 150),
+            phone: (user.phoneNumber || '').slice(0, 30),
+            birthday: '',
+            walletBalance: 0,
+            earningsBalance: 0,
+            settings: {
+              darkMode: 'light',
+              language: 'bn',
+              defaultPrivacy: 'public',
+              friendRequestAudience: 'everyone',
+              friendsListPrivacy: 'public',
+              showOnlineStatus: true,
+              hideReactionCounts: false,
+              twoFactorEnabled: false,
+              loginAlerts: true,
+              savedLogin: true,
+              autoplayVideos: true,
+              videoQuality: 'auto',
+              soundsEnabled: true,
+              dailyTimeLimitMinutes: 0,
+              quietMode: false,
+              captionsEnabled: true,
+              reducedMotion: false,
+              reviewTags: false,
+              storyPrivacy: 'friends',
+              shortsDefaultAudience: 'public',
+              moderationBadWords: [],
+              notifLikes: true,
+              notifComments: true,
+              notifFriendRequests: true,
+              notifMessages: true,
+              notifEmail: true,
+              notifPush: true,
+            },
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (privCreateErr) {
+          const code = (privCreateErr as { code?: string })?.code || '';
+          if (code === 'permission-denied' || code === 'already-exists') {
+            if (user.phoneNumber) {
+              await updateDoc(privateRef, {
+                phone: user.phoneNumber.slice(0, 30),
+                updatedAt: serverTimestamp(),
+              }).catch(() => undefined);
+            }
+          } else {
+            throw privCreateErr;
+          }
+        }
+      } else if (user.phoneNumber && !privSnap.data()?.phone) {
+        await updateDoc(privateRef, {
+          phone: user.phoneNumber.slice(0, 30),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/private/info`);
+    }
+  };
+
+  const promise = run().finally(() => {
+    inFlightEnsureUsers.delete(user.uid);
+  });
+  inFlightEnsureUsers.set(user.uid, promise);
+  return promise;
 }
 
 export function AuthScreen({

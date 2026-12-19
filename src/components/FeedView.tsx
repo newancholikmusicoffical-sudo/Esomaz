@@ -12,6 +12,7 @@ import {
 import {
   AlertCircle,
   AtSign,
+  BarChart2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -20,9 +21,12 @@ import {
   Image as ImageIcon,
   Link2,
   Loader2,
+  MapPin,
   Play,
   Plus,
+  Radio,
   Smile,
+  Sparkles,
   Tag,
   Trash2,
   Type,
@@ -138,6 +142,7 @@ export function FeedView({
   // @mention autocomplete
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionedIds, setMentionedIds] = useState<string[]>([]);
+  const [feedFilter, setFeedFilter] = useState<'all' | 'friends' | 'following' | 'pages' | 'groups' | 'recent'>('all');
 
   // Story creation & viewer
   const [storyModalOpen, setStoryModalOpen] = useState(false);
@@ -413,19 +418,27 @@ export function FeedView({
     });
   };
 
-  // Privacy & Block filtering + Announcements pinned first
+  // Privacy, Block & Feed Filter + Announcements pinned first (except Recent)
   const visiblePosts = useMemo(() => {
     const filtered = posts.filter((p) => {
       if (blockedIds.has(p.authorId)) return false;
-      if (p.authorId === currentUser.uid || isAdmin) return true;
-      if (p.privacy === 'only_me') return false;
-      if (p.privacy === 'friends') return friendIds.has(p.authorId);
+      if (p.authorId !== currentUser.uid && !isAdmin) {
+        if (p.privacy === 'only_me') return false;
+        if (p.privacy === 'friends' && !friendIds.has(p.authorId)) return false;
+      }
+      if (feedFilter === 'friends') return friendIds.has(p.authorId);
+      if (feedFilter === 'following') return Boolean(followingIds?.has(p.authorId));
+      if (feedFilter === 'pages') return p.communityType === 'page';
+      if (feedFilter === 'groups') return p.communityType === 'group';
       return true;
     });
+    if (feedFilter === 'recent') {
+      return [...filtered].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
+    }
     const announcements = filtered.filter((p) => p.isAnnouncement);
     const regular = filtered.filter((p) => !p.isAnnouncement);
     return [...announcements, ...regular];
-  }, [posts, blockedIds, currentUser.uid, isAdmin, friendIds]);
+  }, [posts, blockedIds, currentUser.uid, isAdmin, friendIds, followingIds, feedFilter]);
 
   const hasSponsoredSlots = hasAnyActiveAdSource(approvedAds, adNetworksConfig);
 
@@ -860,6 +873,56 @@ export function FeedView({
               <AtSign className="w-4 h-4" />
               <span>মেনশন</span>
             </button>
+            <button
+              type="button"
+              onClick={() =>
+                setText((prev) =>
+                  prev.includes('[POLL]')
+                    ? prev
+                    : `${prev ? `${prev}\n` : ''}[POLL]\nQuestion:\n- Option 1\n- Option 2`
+                )
+              }
+              className="px-2.5 py-2 rounded-xl text-xs font-semibold text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/30 flex items-center gap-1.5 cursor-pointer"
+            >
+              <BarChart2 className="w-4 h-4" />
+              <span>Poll</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setText((prev) =>
+                  prev.includes('📍 Check-in:') ? prev : `${prev ? `${prev} ` : ''}📍 Check-in: `
+                )
+              }
+              className="px-2.5 py-2 rounded-xl text-xs font-semibold text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center gap-1.5 cursor-pointer"
+            >
+              <MapPin className="w-4 h-4" />
+              <span>Check-in</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setText((prev) =>
+                  prev.includes('🔴 #Live:') ? prev : `${prev ? `${prev} ` : ''}🔴 #Live: `
+                )
+              }
+              className="px-2.5 py-2 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center gap-1.5 cursor-pointer"
+            >
+              <Radio className="w-4 h-4" />
+              <span>Live</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setText((prev) =>
+                  prev.includes('✨ Life Event:') ? prev : `${prev ? `${prev} ` : ''}✨ Life Event: `
+                )
+              }
+              className="px-2.5 py-2 rounded-xl text-xs font-semibold text-amber-500 hover:bg-amber-50 dark:hover:bg-amber-950/30 flex items-center gap-1.5 cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>Life Event</span>
+            </button>
           </div>
 
           <div className="flex items-center gap-2 ml-auto">
@@ -962,6 +1025,33 @@ export function FeedView({
         </div>
       )}
 
+      {/* Compact Feed Filter Bar */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+        {(
+          [
+            { id: 'all', label: 'All' },
+            { id: 'friends', label: 'Friends' },
+            { id: 'following', label: 'Following' },
+            { id: 'pages', label: 'Pages' },
+            { id: 'groups', label: 'Groups' },
+            { id: 'recent', label: 'Most Recent' },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setFeedFilter(item.id)}
+            className={`shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+              feedFilter === item.id
+                ? 'bg-[#0866FF] text-white shadow-xs'
+                : 'bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-[#0866FF]/40'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
       {/* Posts + Throttled Lazy-Loaded In-Feed Ads (every 5 posts for monetized creators) */}
       {loading ? (
         <FeedSkeleton />
@@ -969,10 +1059,12 @@ export function FeedView({
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-10 text-center">
           <Smile className="w-10 h-10 text-[#0866FF] mx-auto mb-3 opacity-80" />
           <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1">
-            No posts in the feed yet
+            {feedFilter === 'all' ? 'No posts in the feed yet' : `No posts in ${feedFilter}`}
           </h3>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Share your first post from the box above to get started on Esomaz!
+            {feedFilter === 'all'
+              ? 'Share your first post from the box above to get started on Esomaz!'
+              : 'Try switching to All posts or follow more creators, Pages, and Groups.'}
           </p>
         </div>
       ) : (
