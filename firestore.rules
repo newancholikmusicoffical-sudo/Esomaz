@@ -1315,5 +1315,150 @@ service cloud.firestore {
         );
       allow delete: if isSignedIn() && isValidId(fundraiserId) && (existing().creatorId == request.auth.uid || isAdmin());
     }
+
+    // =========================================================
+    // DYNAMIC FEATURE FLAGS, NAV MENUS & LANGUAGES
+    // =========================================================
+    function isValidFeatureFlag(data) {
+      return data.keys().hasAll(['key', 'name', 'category', 'status', 'visibility', 'order', 'updatedAt'])
+        && data.keys().hasOnly([
+          'key', 'name', 'description', 'icon', 'category', 'status',
+          'visibility', 'targetCountries', 'order', 'parentId', 'route',
+          'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(data.key, 120)
+        && isNonEmptyStr(data.name, 140)
+        && (!('description' in data) || isOptStr(data.description, 500))
+        && (!('icon' in data) || isOptStr(data.icon, 60))
+        && isNonEmptyStr(data.category, 80)
+        && data.status in ['enabled', 'disabled', 'hidden', 'coming_soon']
+        && data.visibility in ['all', 'verified', 'admin', 'country']
+        && (!('targetCountries' in data) || (data.targetCountries is list && data.targetCountries.size() <= 50))
+        && (data.order is int || data.order is float)
+        && (!('parentId' in data) || isOptStr(data.parentId, 128))
+        && (!('route' in data) || isOptStr(data.route, 200))
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    match /featureFlags/{flagId} {
+      allow get: if isSignedIn() && isValidId(flagId);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(flagId)
+        && isValidFeatureFlag(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(flagId);
+    }
+
+    function isValidNavMenu(data) {
+      return data.keys().hasAll(['label', 'icon', 'route', 'placement', 'order', 'visible', 'updatedAt'])
+        && data.keys().hasOnly([
+          'label', 'icon', 'route', 'placement', 'order', 'visible',
+          'requiresAdmin', 'featureKey', 'createdAt', 'updatedAt'
+        ])
+        && isNonEmptyStr(data.label, 80)
+        && isOptStr(data.icon, 60)
+        && isNonEmptyStr(data.route, 200)
+        && data.placement in ['top', 'bottom', 'sidebar', 'all']
+        && (data.order is int || data.order is float)
+        && data.visible is bool
+        && (!('requiresAdmin' in data) || data.requiresAdmin is bool)
+        && (!('featureKey' in data) || isOptStr(data.featureKey, 120))
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    match /navMenus/{menuId} {
+      allow get: if isSignedIn() && isValidId(menuId);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(menuId)
+        && isValidNavMenu(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(menuId);
+    }
+
+    match /languages/{langCode} {
+      allow get: if isSignedIn() && isValidId(langCode);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidId(langCode)
+        && incoming().keys().hasAll(['code', 'name', 'nativeName', 'enabled', 'entries', 'updatedAt'])
+        && isNonEmptyStr(incoming().code, 16)
+        && isNonEmptyStr(incoming().name, 60)
+        && isNonEmptyStr(incoming().nativeName, 60)
+        && incoming().enabled is bool
+        && incoming().entries is map
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(langCode);
+    }
+
+    // =========================================================
+    // ADMIN-ONLY: ROLES, AUDIT LOGS, BROADCASTS & SECURITY
+    // =========================================================
+    match /adminRoles/{roleId} {
+      allow get: if isAdmin() && isValidId(roleId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(roleId)
+        && incoming().keys().hasAll(['name', 'permissions', 'updatedAt'])
+        && isNonEmptyStr(incoming().name, 80)
+        && incoming().permissions is map
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(roleId);
+    }
+
+    match /adminAuditLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId)
+        && incoming().keys().hasAll(['actorId', 'actorName', 'action', 'module', 'createdAt'])
+        && incoming().actorId == request.auth.uid
+        && isNonEmptyStr(incoming().actorName, 100)
+        && isNonEmptyStr(incoming().action, 160)
+        && isNonEmptyStr(incoming().module, 80)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+
+    match /broadcasts/{broadcastId} {
+      allow get: if isAdmin() && isValidId(broadcastId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(broadcastId)
+        && incoming().keys().hasAll(['title', 'message', 'channel', 'audience', 'sentBy', 'sentByName', 'recipientCount', 'status', 'createdAt'])
+        && isNonEmptyStr(incoming().title, 160)
+        && isNonEmptyStr(incoming().message, 2000)
+        && incoming().channel in ['in_app', 'email', 'push']
+        && incoming().audience in ['all', 'verified', 'creators', 'admins']
+        && incoming().sentBy == request.auth.uid
+        && isNonNegNum(incoming().recipientCount)
+        && incoming().status in ['sent', 'scheduled']
+        && incoming().createdAt == request.time;
+      allow update, delete: if isAdmin() && isValidId(broadcastId);
+    }
+
+    match /securityLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId)
+        && incoming().keys().hasAll(['eventType', 'detail', 'severity', 'createdAt'])
+        && isNonEmptyStr(incoming().eventType, 80)
+        && isNonEmptyStr(incoming().detail, 500)
+        && incoming().severity in ['info', 'warning', 'critical']
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+
+    match /ipBlocks/{blockId} {
+      allow get: if isAdmin() && isValidId(blockId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(blockId)
+        && incoming().keys().hasAll(['ip', 'reason', 'blockedBy', 'createdAt'])
+        && isNonEmptyStr(incoming().ip, 64)
+        && isNonEmptyStr(incoming().reason, 300)
+        && incoming().blockedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if isAdmin() && isValidId(blockId);
+    }
   }
 }
+

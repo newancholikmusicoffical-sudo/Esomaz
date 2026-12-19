@@ -590,6 +590,127 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["title", "creatorId", "creatorName", "category", "goalAmount", "raisedAmount", "supportersCount", "status", "createdAt", "updatedAt"]
+    },
+    "FeatureFlag": {
+      "title": "FeatureFlag",
+      "description": "Live dynamic feature toggle and metadata controlled from the Admin Panel",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 500 },
+        "icon": { "type": "string", "maxLength": 60 },
+        "category": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["enabled", "disabled", "hidden", "coming_soon"] },
+        "visibility": { "type": "string", "enum": ["all", "verified", "admin", "country"] },
+        "targetCountries": { "type": "array" },
+        "order": { "type": "number" },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "route": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "name", "category", "status", "visibility", "order", "updatedAt"]
+    },
+    "NavMenu": {
+      "title": "NavMenu",
+      "description": "Dynamic top, bottom, or sidebar navigation menu item",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "icon": { "type": "string", "maxLength": 60 },
+        "route": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "placement": { "type": "string", "enum": ["top", "bottom", "sidebar", "all"] },
+        "order": { "type": "number" },
+        "visible": { "type": "boolean" },
+        "requiresAdmin": { "type": "boolean" },
+        "featureKey": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["label", "icon", "route", "placement", "order", "visible", "updatedAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "RBAC role definition with per-module permissions",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 400 },
+        "permissions": { "type": "object" },
+        "isSystem": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "permissions", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable log of admin actions",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 100 },
+        "action": { "type": "string", "maxLength": 160 },
+        "module": { "type": "string", "maxLength": 80 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorName", "action", "module", "createdAt"]
+    },
+    "Broadcast": {
+      "title": "Broadcast",
+      "description": "Admin broadcast notification record",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "channel": { "type": "string", "enum": ["in_app", "email", "push"] },
+        "audience": { "type": "string", "enum": ["all", "verified", "creators", "admins"] },
+        "sentBy": { "type": "string", "maxLength": 128 },
+        "sentByName": { "type": "string", "maxLength": 100 },
+        "recipientCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["sent", "scheduled"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "channel", "audience", "sentBy", "sentByName", "recipientCount", "status", "createdAt"]
+    },
+    "SecurityLog": {
+      "title": "SecurityLog",
+      "description": "Admin security event log",
+      "type": "object",
+      "properties": {
+        "eventType": { "type": "string", "maxLength": 80 },
+        "detail": { "type": "string", "maxLength": 500 },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventType", "detail", "severity", "createdAt"]
+    },
+    "IpBlock": {
+      "title": "IpBlock",
+      "description": "Blocked IP entry managed by admins",
+      "type": "object",
+      "properties": {
+        "ip": { "type": "string", "maxLength": 64 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "blockedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ip", "reason", "blockedBy", "createdAt"]
+    },
+    "LanguagePack": {
+      "title": "LanguagePack",
+      "description": "Editable language translation pack",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 16 },
+        "name": { "type": "string", "maxLength": 60 },
+        "nativeName": { "type": "string", "maxLength": 60 },
+        "enabled": { "type": "boolean" },
+        "entries": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "nativeName", "enabled", "entries", "updatedAt"]
     }
   },
   "firestore": {
@@ -724,6 +845,38 @@
     "/fundraisers/{fundraiserId}": {
       "schema": { "$ref": "#/entities/Fundraiser" },
       "description": "Community fundraisers and social good campaigns"
+    },
+    "/featureFlags/{flagId}": {
+      "schema": { "$ref": "#/entities/FeatureFlag" },
+      "description": "Dynamic feature flags read live across the platform"
+    },
+    "/navMenus/{menuId}": {
+      "schema": { "$ref": "#/entities/NavMenu" },
+      "description": "Dynamic top, bottom, and sidebar navigation menus"
+    },
+    "/adminRoles/{roleId}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Admin role definitions and per-module permissions"
+    },
+    "/adminAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable admin action audit trail"
+    },
+    "/broadcasts/{broadcastId}": {
+      "schema": { "$ref": "#/entities/Broadcast" },
+      "description": "Admin broadcast notifications history"
+    },
+    "/securityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SecurityLog" },
+      "description": "Security center events and login logs"
+    },
+    "/ipBlocks/{blockId}": {
+      "schema": { "$ref": "#/entities/IpBlock" },
+      "description": "Blocked IP list managed by admins"
+    },
+    "/languages/{langCode}": {
+      "schema": { "$ref": "#/entities/LanguagePack" },
+      "description": "Editable language packs and overrides"
     }
   }
 }

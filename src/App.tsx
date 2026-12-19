@@ -96,6 +96,11 @@ import {
   mergeAdNetworksConfig,
   mergeAdRevenueConfig,
 } from './adUtils';
+import {
+  DynamicIcon,
+  FeatureFlagsProvider,
+  useFeatureFlags,
+} from './featureFlags';
 import { sortByNewest } from './utils';
 import { AdminPanelView } from './components/AdminPanelView';
 import { AdsManagerView } from './components/AdsManagerView';
@@ -280,7 +285,21 @@ function PagesOrGroupsRoute({
 }
 
 export default function App() {
+  const [hasAuthUser, setHasAuthUser] = useState(false);
+  useEffect(() => {
+    return onAuthStateChanged(auth, (u) => setHasAuthUser(Boolean(u)));
+  }, []);
+  return (
+    <FeatureFlagsProvider enabled={hasAuthUser}>
+      <AppContent />
+    </FeatureFlagsProvider>
+  );
+}
+
+function AppContent() {
   const { t, setLang } = useLanguage();
+  const { siteConfig, siteBanner, getMenuItems, features } = useFeatureFlags();
+  const [bannerDismissed, setBannerDismissed] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -1149,6 +1168,31 @@ export default function App() {
     );
   }
 
+  // Maintenance mode gate (admins can still access the site & Admin Panel)
+  if (siteConfig.maintenanceMode && !isAdmin) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F0F2F5] dark:bg-slate-950 p-4">
+        <div className="max-w-md w-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 text-center space-y-4 shadow-sm">
+          <Shield className="w-12 h-12 text-amber-500 mx-auto" />
+          <h1 className="text-lg font-bold text-slate-900 dark:text-white">
+            {siteConfig.siteName || t('brand')} is under maintenance
+          </h1>
+          <p className="text-sm text-slate-500">
+            {siteConfig.maintenanceMessage || 'We are upgrading our platform. Please check back shortly.'}
+          </p>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full py-2.5 rounded-full bg-[#0866FF] text-white text-sm font-bold cursor-pointer"
+          >
+            {t('logout')}
+          </button>
+        </div>
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </div>
+    );
+  }
+
   const pathname = location.pathname;
   const isRouteActive = (to: string) => {
     if (to === '/') return pathname === '/';
@@ -1161,7 +1205,15 @@ export default function App() {
     pathname.startsWith('/creator') ||
     pathname.startsWith('/marketplace');
 
-  const leftNavItems: { to: string; label: string; icon: React.ReactNode; show?: boolean }[] = [
+  const activeFlagRouteSet = new Set(
+    features
+      .filter((f) => f.route && (f.status === 'disabled' || f.status === 'hidden'))
+      .map((f) => f.route as string)
+  );
+  const dynamicSidebarMenus = getMenuItems('sidebar', isAdmin, Boolean(currentUser.isVerified));
+  const dynamicTopMenus = getMenuItems('top', isAdmin, Boolean(currentUser.isVerified));
+
+  const fallbackLeftNavItems: { to: string; label: string; icon: React.ReactNode; show?: boolean }[] = [
     { to: '/', label: t('home'), icon: <Home className="w-5 h-5 text-[#0866FF]" /> },
     { to: '/feeds', label: t('feeds'), icon: <Newspaper className="w-5 h-5 text-sky-500" /> },
     { to: '/watch', label: t('watch'), icon: <Tv className="w-5 h-5 text-pink-600" /> },
@@ -1183,8 +1235,54 @@ export default function App() {
     { to: '/admin', label: t('adminPanel'), icon: <Shield className="w-5 h-5 text-rose-600" />, show: isAdmin },
   ];
 
+  const leftNavItems: { to: string; label: string; icon: React.ReactNode; show?: boolean }[] =
+    dynamicSidebarMenus.length > 0
+      ? dynamicSidebarMenus.map((m) => ({
+          to: m.route,
+          label: m.label,
+          icon: <DynamicIcon name={m.icon} className="w-5 h-5 text-[#0866FF]" />,
+          show: !m.requiresAdmin || isAdmin,
+        }))
+      : fallbackLeftNavItems.filter((i) => i.to === '/admin' || !activeFlagRouteSet.has(i.to));
+
+  const showLiveBanner = Boolean(siteBanner.enabled && siteBanner.message && !bannerDismissed);
+  const bannerToneClass = {
+    info: 'bg-[#0866FF] text-white',
+    warning: 'bg-amber-500 text-slate-950',
+    success: 'bg-emerald-600 text-white',
+    danger: 'bg-rose-600 text-white',
+  }[siteBanner.tone || 'info'];
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F0F2F5] dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 md:pb-6">
+      {/* Admin Live Site-wide Banner */}
+      {showLiveBanner && siteBanner.displayType === 'banner' && (
+        <div className={`${bannerToneClass} px-4 py-2 text-xs font-semibold flex items-center justify-between gap-3 z-50`}>
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {siteBanner.title && <span className="font-extrabold">{siteBanner.title}:</span>}
+            <span className="truncate">{siteBanner.message}</span>
+            {siteBanner.ctaLabel && siteBanner.ctaUrl && (
+              <a
+                href={siteBanner.ctaUrl}
+                target={siteBanner.ctaUrl.startsWith('http') ? '_blank' : undefined}
+                rel="noreferrer"
+                className="underline font-extrabold whitespace-nowrap"
+              >
+                {siteBanner.ctaLabel}
+              </a>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setBannerDismissed(true)}
+            className="text-xs font-bold opacity-80 hover:opacity-100 shrink-0 cursor-pointer"
+            aria-label="Dismiss announcement"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Top Navbar */}
       <header className="sticky top-0 z-40 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5">
         <div className="max-w-7xl mx-auto h-full flex items-center justify-between gap-2 sm:gap-4">
@@ -1196,12 +1294,12 @@ export default function App() {
               aria-label="Esomaz হোম"
             >
               <img
-                src={BRAND_LOGO_PATH}
-                alt="Esomaz"
+                src={siteConfig.logoUrl || BRAND_LOGO_PATH}
+                alt={siteConfig.siteName || 'Esomaz'}
                 className="h-9 w-9 sm:h-10 sm:w-10 rounded-xl bg-slate-950 p-0.5 object-contain shadow-xs shrink-0"
               />
               <span className="font-extrabold text-lg tracking-tight text-[#0866FF] hidden sm:inline">
-                {t('brand')}
+                {siteConfig.siteName || t('brand')}
               </span>
             </Link>
 
@@ -1225,14 +1323,21 @@ export default function App() {
 
           {/* Center desktop navigation */}
           <nav className="hidden md:flex items-center gap-1" aria-label="প্রধান নেভিগেশন">
-            {[
-              { to: '/', label: t('home'), icon: <Home className="w-5 h-5" /> },
-              { to: '/shorts', label: t('reels'), icon: <Film className="w-5 h-5" /> },
-              { to: '/watch', label: t('watch'), icon: <Tv className="w-5 h-5" /> },
-              { to: '/friends', label: t('friends'), icon: <Users className="w-5 h-5" /> },
-              { to: '/marketplace', label: t('marketplace'), icon: <ShoppingBag className="w-5 h-5" /> },
-              { to: '/menu', label: t('menu'), icon: <LayoutGrid className="w-5 h-5" /> },
-            ].map((item) => (
+            {(dynamicTopMenus.length > 0
+              ? dynamicTopMenus.map((m) => ({
+                  to: m.route,
+                  label: m.label,
+                  icon: <DynamicIcon name={m.icon} className="w-5 h-5" />,
+                }))
+              : [
+                  { to: '/', label: t('home'), icon: <Home className="w-5 h-5" /> },
+                  { to: '/shorts', label: t('reels'), icon: <Film className="w-5 h-5" /> },
+                  { to: '/watch', label: t('watch'), icon: <Tv className="w-5 h-5" /> },
+                  { to: '/friends', label: t('friends'), icon: <Users className="w-5 h-5" /> },
+                  { to: '/marketplace', label: t('marketplace'), icon: <ShoppingBag className="w-5 h-5" /> },
+                  { to: '/menu', label: t('menu'), icon: <LayoutGrid className="w-5 h-5" /> },
+                ]
+            ).map((item) => (
               <Link
                 key={item.to}
                 to={item.to}
@@ -1697,12 +1802,15 @@ export default function App() {
                     stories={stories}
                     pages={pages}
                     groups={groups}
+                    events={events}
                     marketplaceItems={marketplaceItems}
                     adPackages={adPackages}
                     paymentConfig={paymentConfig}
                     monetizationConfig={monetizationConfig}
                     adNetworksConfig={adNetworksConfig}
                     adRevenueConfig={adRevenueConfig}
+                    isDark={privateInfo?.settings?.darkMode === 'dark'}
+                    onToggleDarkMode={handleToggleDarkMode}
                     onToast={onToast}
                   />
                 ) : (
@@ -2011,6 +2119,37 @@ export default function App() {
             onToast={onToast}
           />
         )}
+      </Modal>
+
+      {/* Admin Live Site-wide Popup Announcement */}
+      <Modal
+        open={showLiveBanner && siteBanner.displayType === 'popup'}
+        onClose={() => setBannerDismissed(true)}
+        title={siteBanner.title || 'Announcement'}
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4 text-sm">
+          <p className="text-slate-700 dark:text-slate-200 whitespace-pre-wrap">{siteBanner.message}</p>
+          <div className="flex items-center justify-end gap-2">
+            {siteBanner.ctaLabel && siteBanner.ctaUrl && (
+              <a
+                href={siteBanner.ctaUrl}
+                target={siteBanner.ctaUrl.startsWith('http') ? '_blank' : undefined}
+                rel="noreferrer"
+                className="px-4 py-2 rounded-xl bg-[#0866FF] text-white text-xs font-bold"
+              >
+                {siteBanner.ctaLabel}
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setBannerDismissed(true)}
+              className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        </div>
       </Modal>
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

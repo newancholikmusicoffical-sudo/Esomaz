@@ -13,23 +13,42 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  Activity,
   BadgeCheck,
+  BarChart3,
+  Bell,
+  Calendar,
   Check,
   Coins,
   CreditCard,
+  Download,
   ExternalLink,
   Eye,
   Flag,
+  Globe,
+  HardDrive,
+  History,
   LayoutDashboard,
+  LayoutGrid,
   Megaphone,
+  MessageCircle,
+  Moon,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Pin,
   Plus,
+  Search,
+  Send,
   Shield,
+  ShieldAlert,
   ShoppingBag,
+  SlidersHorizontal,
+  Sun,
   Trash2,
   Users,
+  UsersRound,
   Wallet,
   X,
 } from 'lucide-react';
@@ -47,10 +66,16 @@ import {
   AdPackage,
   AdPaymentRecord,
   AdRevenueConfig,
+  AdminAuditLog,
+  AdminModuleId,
   AdminRevenueEntry,
+  AdminRoleDefinition,
+  BroadcastRecord,
+  EventItem,
   FallbackAdNetworkType,
   FundRequest,
   GroupItem,
+  IpBlockEntry,
   MarketplaceItem,
   MediaConfig,
   MonetizationApplication,
@@ -59,6 +84,7 @@ import {
   PaymentConfig,
   PostItem,
   ReportItem,
+  SecurityLogEntry,
   ShortItem,
   StoryItem,
   SupportTicket,
@@ -84,21 +110,32 @@ import {
   rejectBadgeApplication,
   resolveVerifiedBadgeType,
 } from '../badges';
-import { formatLastSeen, sortByNewest } from '../utils';
+import { useFeatureFlags } from '../featureFlags';
+import { formatLastSeen, formatRelativeTime, sortByNewest, toMillis } from '../utils';
 import { CategoryVerifiedBadge, Modal, UserAvatar, UserBadges } from './SharedUI';
-
-type AdminTab =
-  | 'overview'
-  | 'announcement'
-  | 'users'
-  | 'content'
-  | 'marketplace'
-  | 'ads'
-  | 'packages'
-  | 'payments'
-  | 'monetization'
-  | 'verification'
-  | 'reports';
+import { exportToCsv, SimpleBarChart, StatCard } from './admin/AdminShared';
+import { FeatureManagerModule } from './admin/FeatureManagerModule';
+import { MenuBuilderModule } from './admin/MenuBuilderModule';
+import {
+  CommunitiesAdminModule,
+  EventsAdminModule,
+  MessengerControlsModule,
+} from './admin/CommunityAndEventsModule';
+import {
+  BannerAnnouncementModule,
+  BroadcastModule,
+} from './admin/CommsAndBannerModule';
+import {
+  LanguageManagerModule,
+  RolesPermissionsModule,
+  SiteSettingsModule,
+  StorageMediaModule,
+} from './admin/RolesAndSettingsModule';
+import {
+  AnalyticsModule,
+  AuditLogModule,
+  SecurityCenterModule,
+} from './admin/SecurityAndAnalyticsModule';
 
 export function AdminPanelView({
   currentUser,
@@ -108,12 +145,15 @@ export function AdminPanelView({
   stories = [],
   pages,
   groups,
+  events = [],
   marketplaceItems,
   adPackages,
   paymentConfig,
   monetizationConfig,
   adNetworksConfig,
   adRevenueConfig,
+  isDark = false,
+  onToggleDarkMode,
   onToast,
 }: {
   currentUser: UserProfile;
@@ -123,15 +163,31 @@ export function AdminPanelView({
   stories?: StoryItem[];
   pages: PageItem[];
   groups: GroupItem[];
+  events?: EventItem[];
   marketplaceItems: MarketplaceItem[];
   adPackages: AdPackage[];
   paymentConfig: PaymentConfig | null;
   monetizationConfig: MonetizationConfig;
   adNetworksConfig?: AdNetworksConfig;
   adRevenueConfig?: AdRevenueConfig;
+  isDark?: boolean;
+  onToggleDarkMode?: () => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
-  const [tab, setTab] = useState<AdminTab>('overview');
+  const {
+    features,
+    navMenus,
+    siteConfig,
+    messengerConfig,
+    siteBanner,
+    languagePacks,
+  } = useFeatureFlags();
+
+  const [tab, setTab] = useState<AdminModuleId>('overview');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [adminSearch, setAdminSearch] = useState('');
+  const [adminLang, setAdminLang] = useState<'en' | 'bn'>('en');
+  const [notifOpen, setNotifOpen] = useState(false);
 
   // Admin-only collections
   const [allAds, setAllAds] = useState<AdCampaign[]>([]);
@@ -143,6 +199,11 @@ export function AdminPanelView({
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [revenueLedger, setRevenueLedger] = useState<AdminRevenueEntry[]>([]);
   const [fundRequests, setFundRequests] = useState<FundRequest[]>([]);
+  const [adminRoles, setAdminRoles] = useState<AdminRoleDefinition[]>([]);
+  const [adminAuditLogs, setAdminAuditLogs] = useState<AdminAuditLog[]>([]);
+  const [broadcasts, setBroadcasts] = useState<BroadcastRecord[]>([]);
+  const [securityLogs, setSecurityLogs] = useState<SecurityLogEntry[]>([]);
+  const [ipBlocks, setIpBlocks] = useState<IpBlockEntry[]>([]);
 
   // Modals: Edit User, Inspect Monetization Applicant, Preview Verification Image
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
@@ -310,6 +371,46 @@ export function AdminPanelView({
           }
         },
         (err) => handleFirestoreError(err, OperationType.GET, 'settings/mediaConfig')
+      ),
+      onSnapshot(
+        collection(db, 'adminRoles'),
+        (s) =>
+          setAdminRoles(
+            s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminRoleDefinition, 'id'>) }))
+          ),
+        () => undefined
+      ),
+      onSnapshot(
+        collection(db, 'adminAuditLogs'),
+        (s) =>
+          setAdminAuditLogs(
+            sortByNewest(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminAuditLog, 'id'>) })))
+          ),
+        () => undefined
+      ),
+      onSnapshot(
+        collection(db, 'broadcasts'),
+        (s) =>
+          setBroadcasts(
+            sortByNewest(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<BroadcastRecord, 'id'>) })))
+          ),
+        () => undefined
+      ),
+      onSnapshot(
+        collection(db, 'securityLogs'),
+        (s) =>
+          setSecurityLogs(
+            sortByNewest(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SecurityLogEntry, 'id'>) })))
+          ),
+        () => undefined
+      ),
+      onSnapshot(
+        collection(db, 'ipBlocks'),
+        (s) =>
+          setIpBlocks(
+            sortByNewest(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<IpBlockEntry, 'id'>) })))
+          ),
+        () => undefined
       ),
     ];
     return () => subs.forEach((u) => u());
@@ -843,93 +944,366 @@ export function AdminPanelView({
   const pendingFundsCount = fundRequests.filter((f) => f.status === 'pending').length;
   const pendingVerificationsCount = verifications.filter((v) => v.status === 'pending').length;
   const pendingMonAppsCount = monApps.filter((m) => m.status === 'pending').length;
+  const pendingReportsCount = reports.filter((r) => r.status === 'pending').length;
+  const totalPendingAlerts =
+    pendingFundsCount + pendingVerificationsCount + pendingMonAppsCount + pendingReportsCount;
 
-  const menuItems: { id: AdminTab; label: string; icon: React.ReactNode; badge?: number }[] = [
-    { id: 'overview', label: 'Overview & Ledger', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: 'announcement', label: 'Announcement', icon: <Pin className="w-4 h-4" /> },
-    { id: 'users', label: 'Users Management', icon: <Users className="w-4 h-4" /> },
-    { id: 'content', label: 'Content Moderation', icon: <Shield className="w-4 h-4" /> },
-    { id: 'marketplace', label: 'Marketplace', icon: <ShoppingBag className="w-4 h-4" /> },
-    { id: 'ads', label: 'Ads & Fund Requests', icon: <Megaphone className="w-4 h-4" />, badge: pendingFundsCount },
-    { id: 'packages', label: 'Ad Packages', icon: <Package className="w-4 h-4" /> },
-    { id: 'payments', label: 'Payment & Media', icon: <CreditCard className="w-4 h-4" /> },
-    { id: 'monetization', label: 'Monetization & Payouts', icon: <Coins className="w-4 h-4" />, badge: pendingMonAppsCount },
-    { id: 'verification', label: 'Verification Queue', icon: <BadgeCheck className="w-4 h-4" />, badge: pendingVerificationsCount },
-    { id: 'reports', label: 'Reports & Support', icon: <Flag className="w-4 h-4" /> },
+  const isBn = adminLang === 'bn';
+
+  const menuGroups: {
+    group: string;
+    groupBn: string;
+    items: {
+      id: AdminModuleId;
+      label: string;
+      labelBn: string;
+      icon: React.ReactNode;
+      badge?: number;
+    }[];
+  }[] = [
+    {
+      group: 'Core',
+      groupBn: 'মূল ড্যাশবোর্ড',
+      items: [
+        { id: 'overview', label: 'Dashboard', labelBn: 'ড্যাশবোর্ড', icon: <LayoutDashboard className="w-4 h-4" /> },
+        { id: 'features', label: 'Feature Manager', labelBn: 'ফিচার ম্যানেজার', icon: <SlidersHorizontal className="w-4 h-4" /> },
+        { id: 'menus', label: 'Menu Builder', labelBn: 'মেনু বিল্ডার', icon: <LayoutGrid className="w-4 h-4" /> },
+      ],
+    },
+    {
+      group: 'Users & Content',
+      groupBn: 'ইউজার ও কন্টেন্ট',
+      items: [
+        { id: 'users', label: 'Users Management', labelBn: 'ইউজার ম্যানেজমেন্ট', icon: <Users className="w-4 h-4" /> },
+        { id: 'verification', label: 'Verification Queue', labelBn: 'ভেরিফিকেশন কিউ', icon: <BadgeCheck className="w-4 h-4" />, badge: pendingVerificationsCount },
+        { id: 'content', label: 'Content Moderation', labelBn: 'কন্টেন্ট মডারেশন', icon: <Shield className="w-4 h-4" /> },
+        { id: 'reports', label: 'Reports & Support', labelBn: 'রিপোর্ট ও সাপোর্ট', icon: <Flag className="w-4 h-4" />, badge: pendingReportsCount },
+      ],
+    },
+    {
+      group: 'Community & Chat',
+      groupBn: 'কমিউনিটি ও চ্যাট',
+      items: [
+        { id: 'communities', label: 'Groups & Pages', labelBn: 'গ্রুপ ও পেজ', icon: <UsersRound className="w-4 h-4" /> },
+        { id: 'marketplace', label: 'Marketplace', labelBn: 'মার্কেটপ্লেস', icon: <ShoppingBag className="w-4 h-4" /> },
+        { id: 'events', label: 'Events', labelBn: 'ইভেন্টস', icon: <Calendar className="w-4 h-4" /> },
+        { id: 'messenger', label: 'Messenger Controls', labelBn: 'মেসেঞ্জার কন্ট্রোল', icon: <MessageCircle className="w-4 h-4" /> },
+      ],
+    },
+    {
+      group: 'Monetization & Ads',
+      groupBn: 'মনিটাইজেশন ও অ্যাড',
+      items: [
+        { id: 'monetization', label: 'Monetization & Payouts', labelBn: 'মনিটাইজেশন ও পেআউট', icon: <Coins className="w-4 h-4" />, badge: pendingMonAppsCount },
+        { id: 'ads', label: 'Ads Manager', labelBn: 'অ্যাডস ম্যানেজার', icon: <Megaphone className="w-4 h-4" />, badge: pendingFundsCount },
+        { id: 'packages', label: 'Ad Packages', labelBn: 'অ্যাড প্যাকেজ', icon: <Package className="w-4 h-4" /> },
+        { id: 'payments', label: 'Payment & Media', labelBn: 'পেমেন্ট ও মিডিয়া', icon: <CreditCard className="w-4 h-4" /> },
+      ],
+    },
+    {
+      group: 'Comms & System',
+      groupBn: 'যোগাযোগ ও সিস্টেম',
+      items: [
+        { id: 'broadcast', label: 'Notifications & Broadcast', labelBn: 'ব্রডকাস্ট নোটিফিকেশন', icon: <Send className="w-4 h-4" /> },
+        { id: 'announcement', label: 'Announcements & Banner', labelBn: 'ঘোষণা ও ব্যানার', icon: <Pin className="w-4 h-4" /> },
+        { id: 'roles', label: 'Roles & Permissions', labelBn: 'রোল ও পারমিশন', icon: <Shield className="w-4 h-4" /> },
+        { id: 'settings', label: 'Site Settings', labelBn: 'সাইট সেটিংস', icon: <SlidersHorizontal className="w-4 h-4" /> },
+        { id: 'languages', label: 'Language Manager', labelBn: 'ভাষা ম্যানেজার', icon: <Globe className="w-4 h-4" /> },
+        { id: 'storage', label: 'Storage & Media', labelBn: 'স্টোরেজ ও মিডিয়া', icon: <HardDrive className="w-4 h-4" /> },
+      ],
+    },
+    {
+      group: 'Security & Analytics',
+      groupBn: 'সিকিউরিটি ও অ্যানালিটিক্স',
+      items: [
+        { id: 'security', label: 'Security Center', labelBn: 'সিকিউরিটি সেন্টার', icon: <ShieldAlert className="w-4 h-4" /> },
+        { id: 'audit', label: 'Audit Log', labelBn: 'অডিট লগ', icon: <History className="w-4 h-4" /> },
+        { id: 'analytics', label: 'Analytics', labelBn: 'অ্যানালিটিক্স', icon: <BarChart3 className="w-4 h-4" /> },
+      ],
+    },
   ];
 
+  const allMenuFlat = menuGroups.flatMap((g) => g.items);
+  const activeMenuItem = allMenuFlat.find((m) => m.id === tab);
+  const searchLower = adminSearch.trim().toLowerCase();
+
+  const last7DayPosts = useMemo(() => {
+    const out: { label: string; value: number }[] = [];
+    const now = new Date();
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now);
+      d.setDate(now.getDate() - i);
+      const dayKey = d.toISOString().slice(0, 10);
+      const label = d.toLocaleDateString('en-US', { weekday: 'short' });
+      const count = posts.filter((p) => {
+        const ms = toMillis(p.createdAt);
+        return ms > 0 && new Date(ms).toISOString().slice(0, 10) === dayKey;
+      }).length;
+      out.push({ label, value: count });
+    }
+    return out;
+  }, [posts]);
+
   return (
-    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[75vh]">
-      {/* Sidebar */}
-      <aside className="lg:col-span-3 border-b lg:border-b-0 lg:border-r border-slate-100 dark:border-slate-800 p-3 bg-slate-50/70 dark:bg-slate-950/40">
-        <div className="px-3 py-2 mb-2">
-          <div className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-            <Shield className="w-4 h-4 text-[#0866FF]" />
-            <span>Admin Panel</span>
-          </div>
-          <div className="text-[11px] text-slate-500 truncate">{currentUser.displayName}</div>
+    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden flex flex-col lg:flex-row min-h-[80vh]">
+      {/* Collapsible Sidebar */}
+      <aside
+        className={`border-b lg:border-b-0 lg:border-r border-slate-100 dark:border-slate-800 p-3 bg-slate-50/70 dark:bg-slate-950/40 transition-all shrink-0 ${
+          sidebarCollapsed ? 'lg:w-[70px]' : 'lg:w-64'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 px-2 py-1.5 mb-2">
+          {!sidebarCollapsed && (
+            <div className="min-w-0">
+              <div className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
+                <Shield className="w-4 h-4 text-[#0866FF] shrink-0" />
+                <span className="truncate">{isBn ? 'অ্যাডমিন প্যানেল' : 'Admin Panel'}</span>
+              </div>
+              <div className="text-[11px] text-slate-500 truncate">{currentUser.displayName}</div>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            className="hidden lg:inline-flex p-1.5 rounded-lg hover:bg-slate-200/70 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
         </div>
-        <div className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible no-scrollbar">
-          {menuItems.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => setTab(m.id)}
-              className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                tab === m.id
-                  ? 'bg-[#0866FF] text-white'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                {m.icon}
-                <span>{m.label}</span>
-              </span>
-              {Boolean(m.badge && m.badge > 0) && (
-                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                  tab === m.id ? 'bg-white text-[#0866FF]' : 'bg-rose-600 text-white'
-                }`}>
-                  {m.badge}
-                </span>
-              )}
-            </button>
-          ))}
+
+        <div className="flex lg:flex-col gap-3 overflow-x-auto lg:overflow-y-auto lg:max-h-[calc(85vh-70px)] no-scrollbar">
+          {menuGroups.map((grp) => {
+            const visibleItems = grp.items.filter(
+              (m) =>
+                !searchLower ||
+                m.label.toLowerCase().includes(searchLower) ||
+                m.labelBn.toLowerCase().includes(searchLower) ||
+                grp.group.toLowerCase().includes(searchLower)
+            );
+            if (visibleItems.length === 0) return null;
+            return (
+              <div key={grp.group} className="flex lg:flex-col gap-1 shrink-0">
+                {!sidebarCollapsed && (
+                  <div className="hidden lg:block px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    {isBn ? grp.groupBn : grp.group}
+                  </div>
+                )}
+                {visibleItems.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setTab(m.id)}
+                    title={isBn ? m.labelBn : m.label}
+                    className={`flex items-center ${
+                      sidebarCollapsed ? 'justify-center px-2.5' : 'justify-between px-3'
+                    } gap-2 py-2 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      tab === m.id
+                        ? 'bg-[#0866FF] text-white'
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="shrink-0">{m.icon}</span>
+                      {!sidebarCollapsed && (
+                        <span className="truncate">{isBn ? m.labelBn : m.label}</span>
+                      )}
+                    </span>
+                    {!sidebarCollapsed && Boolean(m.badge && m.badge > 0) && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                          tab === m.id ? 'bg-white text-[#0866FF]' : 'bg-rose-600 text-white'
+                        }`}
+                      >
+                        {m.badge}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
         </div>
       </aside>
 
-      {/* Content */}
-      <div className="lg:col-span-9 p-4 sm:p-5 space-y-4 overflow-y-auto">
+      {/* Main Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Admin Chrome Bar */}
+        <header className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-white/80 dark:bg-slate-900/80 sticky top-0 z-10 backdrop-blur-sm">
+          <div className="flex items-center gap-2 text-xs min-w-0">
+            <span className="text-slate-400 font-semibold hidden sm:inline">
+              {isBn ? 'অ্যাডমিন প্যানেল' : 'Admin'}
+            </span>
+            <span className="text-slate-300 hidden sm:inline">/</span>
+            <span className="font-bold text-slate-900 dark:text-white truncate">
+              {isBn ? activeMenuItem?.labelBn : activeMenuItem?.label}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="relative hidden sm:block">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={adminSearch}
+                onChange={(e) => setAdminSearch(e.target.value)}
+                placeholder={isBn ? 'মডিউল খুঁজুন...' : 'Jump to module...'}
+                className="h-8 pl-8 pr-2.5 w-44 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setAdminLang((l) => (l === 'en' ? 'bn' : 'en'))}
+              className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-bold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              title="Switch admin language"
+            >
+              {adminLang === 'en' ? 'BN' : 'EN'}
+            </button>
+
+            {onToggleDarkMode && (
+              <button
+                type="button"
+                onClick={onToggleDarkMode}
+                className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                title="Toggle light/dark mode"
+              >
+                {isDark ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-slate-600" />}
+              </button>
+            )}
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((v) => !v)}
+                className="h-8 w-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer relative"
+                title="Pending admin alerts"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                {totalPendingAlerts > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center">
+                    {totalPendingAlerts}
+                  </span>
+                )}
+              </button>
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-64 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl p-2 z-30 text-xs space-y-1">
+                  <div className="px-2 py-1 font-bold text-slate-500 uppercase text-[10px]">
+                    Pending Queues
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => { setTab('verification'); setNotifOpen(false); }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between cursor-pointer"
+                  >
+                    <span>Verification requests</span>
+                    <span className="font-bold text-[#0866FF]">{pendingVerificationsCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setTab('monetization'); setNotifOpen(false); }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between cursor-pointer"
+                  >
+                    <span>Monetization applications</span>
+                    <span className="font-bold text-amber-600">{pendingMonAppsCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setTab('ads'); setNotifOpen(false); }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between cursor-pointer"
+                  >
+                    <span>Fund top-up requests</span>
+                    <span className="font-bold text-emerald-600">{pendingFundsCount}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setTab('reports'); setNotifOpen(false); }}
+                    className="w-full px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between cursor-pointer"
+                  >
+                    <span>Open reports</span>
+                    <span className="font-bold text-rose-600">{pendingReportsCount}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Active Module Content */}
+        <div className="flex-1 p-4 sm:p-5 space-y-4 overflow-y-auto">
         {tab === 'overview' && (
           <div className="space-y-4">
-            <h2 className="text-base font-bold">প্ল্যাটফর্ম ওভারভিউ ও ৫০% রেভিনিউ লেজার</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold">
+                  {isBn ? 'প্ল্যাটফর্ম ওভারভিউ ও রেভিনিউ লেজার' : 'Platform Overview & Dashboard'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {isBn
+                    ? 'লাইভ ফিচার ফ্ল্যাগ, ইউজার গ্রোথ ও সাম্প্রতিক অ্যাক্টিভিটি'
+                    : 'Live platform metrics, feature flags, and recent admin activity'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('features')}
+                className="px-3.5 py-2 rounded-xl bg-[#0866FF] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                {isBn ? 'ফিচার ম্যানেজার খুলুন' : 'Open Feature Manager'}
+              </button>
+            </div>
+
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {[
-                { label: 'মোট ইউজার', value: allUsers.length },
-                { label: 'মোট পোস্ট', value: posts.length },
-                { label: 'মোট শর্টস', value: shorts.length },
-                { label: 'পেজ ও গ্রুপ', value: pages.length + groups.length },
-                { label: 'মার্কেটপ্লেস', value: marketplaceItems.length },
-                { label: 'সক্রিয় অ্যাড', value: allAds.filter((a) => a.status === 'approved').length },
-                { label: 'পেন্ডিং পেমেন্ট', value: allAds.filter((a) => a.status === 'pending').length },
-                { label: 'প্ল্যাটফর্ম আয় (৳)', value: totalPlatformShare.toFixed(2) },
-              ].map((kpi) => (
-                <div key={kpi.label} className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800">
-                  <div className="text-xs text-slate-500">{kpi.label}</div>
-                  <div className="text-xl font-bold mt-1 font-mono-num">{kpi.value}</div>
+              <StatCard label={isBn ? 'মোট ইউজার' : 'Total Users'} value={allUsers.length} icon={<Users className="w-4 h-4" />} tone="blue" />
+              <StatCard label={isBn ? 'অনলাইন ইউজার' : 'Online Now'} value={allUsers.filter((u) => u.isOnline).length} icon={<Activity className="w-4 h-4" />} tone="emerald" />
+              <StatCard label={isBn ? 'মোট পোস্ট' : 'Posts'} value={posts.length} icon={<LayoutGrid className="w-4 h-4" />} tone="indigo" />
+              <StatCard label={isBn ? 'মোট শর্টস' : 'Shorts / Reels'} value={shorts.length} icon={<Eye className="w-4 h-4" />} tone="amber" />
+              <StatCard label={isBn ? 'পেজ ও গ্রুপ' : 'Pages & Groups'} value={pages.length + groups.length} icon={<UsersRound className="w-4 h-4" />} tone="blue" />
+              <StatCard label={isBn ? 'সক্রিয় ফিচার' : 'Live Features'} value={features.filter((f) => f.status === 'enabled').length} hint={`of ${features.length} configured`} icon={<SlidersHorizontal className="w-4 h-4" />} tone="emerald" />
+              <StatCard label={isBn ? 'সক্রিয় অ্যাড' : 'Active Ads'} value={allAds.filter((a) => a.status === 'approved').length} hint={`${allAds.filter((a) => a.status === 'pending').length} pending`} icon={<Megaphone className="w-4 h-4" />} tone="amber" />
+              <StatCard label={isBn ? 'প্ল্যাটফর্ম আয় (৳)' : 'Platform Revenue (৳)'} value={`৳${totalPlatformShare.toFixed(2)}`} icon={<Wallet className="w-4 h-4" />} tone="rose" />
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              <SimpleBarChart title="New Posts (Last 7 Days)" data={last7DayPosts} color="bg-[#0866FF]" />
+              <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold">Recent Admin Activity</h3>
+                  <button
+                    type="button"
+                    onClick={() => setTab('audit')}
+                    className="text-[11px] font-semibold text-[#0866FF] hover:underline cursor-pointer"
+                  >
+                    View all
+                  </button>
                 </div>
-              ))}
+                {adminAuditLogs.length === 0 ? (
+                  <p className="text-xs text-slate-400">No admin actions recorded yet.</p>
+                ) : (
+                  adminAuditLogs.slice(0, 6).map((a) => (
+                    <div key={a.id} className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                      <div className="min-w-0 truncate">
+                        <span className="font-bold">{a.actorName}</span>{' '}
+                        <span className="text-[#0866FF] font-semibold">{a.action}</span>
+                      </div>
+                      <span className="text-[10px] text-slate-400 shrink-0">{formatRelativeTime(a.createdAt)}</span>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
 
             <div className="border-t border-slate-100 dark:border-slate-800 pt-4 space-y-2">
-              <h3 className="text-sm font-bold">সাম্প্রতিক ৫০/৫০ রেভিনিউ এন্ট্রি</h3>
+              <h3 className="text-sm font-bold">{isBn ? 'সাম্প্রতিক রেভিনিউ এন্ট্রি' : 'Recent Revenue Ledger'}</h3>
               {revenueLedger.length === 0 ? (
-                <p className="text-xs text-slate-500">এখনো কোনো রেভিনিউ রেকর্ড নেই।</p>
+                <p className="text-xs text-slate-500">No revenue records yet.</p>
               ) : (
-                revenueLedger.slice(0, 15).map((r) => (
+                revenueLedger.slice(0, 12).map((r) => (
                   <div key={r.id} className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
                     <span>{r.sourceType}</span>
                     <span className="font-mono-num">
-                      মোট: ৳{r.totalAmount} | ক্রিয়েটর: ৳{r.creatorShare} | প্ল্যাটফর্ম: ৳{r.platformShare}
+                      Total: ৳{r.totalAmount} | Creator: ৳{r.creatorShare} | Platform: ৳{r.platformShare}
                     </span>
                   </div>
                 ))
@@ -939,26 +1313,55 @@ export function AdminPanelView({
         )}
 
         {tab === 'announcement' && (
-          <form onSubmit={postAnnouncement} className="space-y-3">
-            <h2 className="text-base font-bold">ফিডের শীর্ষে ঘোষণা (Announcement) দিন</h2>
-            <textarea
-              value={announceText}
-              onChange={(e) => setAnnounceText(e.target.value)}
-              rows={4}
-              required
-              placeholder="সকল ব্যবহারকারীর জন্য গুরুত্বপূর্ণ ঘোষণা লিখুন..."
-              className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+          <div className="space-y-6">
+            <BannerAnnouncementModule
+              banner={siteBanner}
+              currentUser={currentUser}
+              onToast={onToast}
             />
-            <button type="submit" className="px-5 h-10 rounded-full bg-[#0866FF] text-white text-xs font-bold">
-              ঘোষণা প্রকাশ করুন
-            </button>
-          </form>
+            <form onSubmit={postAnnouncement} className="space-y-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+              <h2 className="text-base font-bold">ফিডের শীর্ষে ঘোষণা (Pinned Feed Post) দিন</h2>
+              <textarea
+                value={announceText}
+                onChange={(e) => setAnnounceText(e.target.value)}
+                rows={3}
+                required
+                placeholder="সকল ব্যবহারকারীর জন্য গুরুত্বপূর্ণ ঘোষণা লিখুন..."
+                className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+              />
+              <button type="submit" className="px-5 h-10 rounded-full bg-[#0866FF] text-white text-xs font-bold cursor-pointer">
+                ঘোষণা প্রকাশ করুন
+              </button>
+            </form>
+          </div>
         )}
 
         {tab === 'users' && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-bold">Users Management ({allUsers.length})</h2>
+              <button
+                type="button"
+                onClick={() =>
+                  exportToCsv(
+                    'esomaz-users.csv',
+                    allUsers.map((u) => ({
+                      uid: u.uid,
+                      displayName: u.displayName,
+                      username: u.username || '',
+                      role: u.role || 'user',
+                      verified: Boolean(u.isVerified),
+                      badgeType: u.badgeType || '',
+                      followers: u.followersCount || 0,
+                      monetization: u.monetizationStatus || 'none',
+                      banned: Boolean(u.isBanned),
+                    }))
+                  )
+                }
+                className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> Export CSV
+              </button>
             </div>
             <input
               type="search"
@@ -2493,6 +2896,116 @@ export function AdminPanelView({
           </div>
         )}
 
+        {tab === 'features' && (
+          <FeatureManagerModule
+            features={features}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'menus' && (
+          <MenuBuilderModule
+            navMenus={navMenus}
+            features={features}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'communities' && (
+          <CommunitiesAdminModule
+            pages={pages}
+            groups={groups}
+            allUsers={allUsers}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'events' && (
+          <EventsAdminModule
+            events={events}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'messenger' && (
+          <MessengerControlsModule
+            config={messengerConfig}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'broadcast' && (
+          <BroadcastModule
+            allUsers={allUsers}
+            broadcasts={broadcasts}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'roles' && (
+          <RolesPermissionsModule
+            roles={adminRoles}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'settings' && (
+          <SiteSettingsModule
+            siteConfig={siteConfig}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'languages' && (
+          <LanguageManagerModule
+            languagePacks={languagePacks}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'storage' && (
+          <StorageMediaModule
+            siteConfig={siteConfig}
+            postsCount={posts.length}
+            shortsCount={shorts.length}
+            storiesCount={stories.length}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'security' && (
+          <SecurityCenterModule
+            siteConfig={siteConfig}
+            securityLogs={securityLogs}
+            ipBlocks={ipBlocks}
+            features={features}
+            navMenus={navMenus}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'audit' && <AuditLogModule auditLogs={adminAuditLogs} />}
+
+        {tab === 'analytics' && (
+          <AnalyticsModule
+            allUsers={allUsers}
+            posts={posts}
+            shorts={shorts}
+          />
+        )}
+
+        </div>
       </div>
 
       {/* Modal 1: Edit User Account (Profile, Role, Badges, Monetization, Wallet, Earnings) */}

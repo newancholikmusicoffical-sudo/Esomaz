@@ -608,3 +608,187 @@ export interface FundraiserItem {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+// =========================================================
+// ADMIN PANEL & DYNAMIC FEATURE MANAGER
+// =========================================================
+export type FeatureStatus = 'enabled' | 'disabled' | 'hidden' | 'coming_soon';
+export type FeatureVisibility = 'all' | 'verified' | 'admin' | 'country';
+
+export interface FeatureFlag {
+  id: string;
+  key: string;
+  name: string;
+  description?: string;
+  icon: string;
+  category: string;
+  status: FeatureStatus;
+  visibility: FeatureVisibility;
+  targetCountries?: string[];
+  order: number;
+  parentId?: string;
+  route?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type NavPlacement = 'top' | 'bottom' | 'sidebar' | 'all';
+
+export interface NavMenuItem {
+  id: string;
+  label: string;
+  icon: string;
+  route: string;
+  placement: NavPlacement;
+  order: number;
+  visible: boolean;
+  requiresAdmin?: boolean;
+  featureKey?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type AdminModuleId =
+  | 'overview'
+  | 'features'
+  | 'menus'
+  | 'users'
+  | 'content'
+  | 'reports'
+  | 'communities'
+  | 'marketplace'
+  | 'events'
+  | 'messenger'
+  | 'monetization'
+  | 'ads'
+  | 'packages'
+  | 'payments'
+  | 'verification'
+  | 'broadcast'
+  | 'announcement'
+  | 'roles'
+  | 'settings'
+  | 'languages'
+  | 'storage'
+  | 'security'
+  | 'audit'
+  | 'analytics';
+
+export interface AdminRoleDefinition {
+  id: string;
+  name: string;
+  description?: string;
+  permissions: Record<string, boolean>;
+  isSystem?: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AdminAuditLog {
+  id: string;
+  actorId: string;
+  actorName: string;
+  actorEmail?: string;
+  action: string;
+  module: string;
+  targetId?: string;
+  targetLabel?: string;
+  details?: string;
+  createdAt?: unknown;
+}
+
+export interface SiteSettingsConfig {
+  siteName: string;
+  tagline: string;
+  logoUrl: string;
+  faviconUrl: string;
+  primaryColor: string;
+  defaultLanguage: LanguageCode;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  registrationEnabled: boolean;
+  minAge: number;
+  termsUrl: string;
+  privacyUrl: string;
+  seoTitle: string;
+  seoDescription: string;
+  smtpHost: string;
+  smtpFrom: string;
+  googleLoginEnabled: boolean;
+  phoneLoginEnabled: boolean;
+  maxImageSizeMB: number;
+  maxVideoSizeMB: number;
+  allowedFileTypes: string;
+  spamWords: string[];
+  rateLimitPerMinute: number;
+  failedLoginAlertThreshold: number;
+  updatedAt?: unknown;
+}
+
+export interface MessengerControlConfig {
+  callsEnabled: boolean;
+  voiceMessagesEnabled: boolean;
+  disappearingMessagesEnabled: boolean;
+  vanishModeEnabled: boolean;
+  groupChatEnabled: boolean;
+  fileSendEnabled: boolean;
+  maxFileSizeMB: number;
+  e2eeNoticeText: string;
+  updatedAt?: unknown;
+}
+
+export interface SiteBannerConfig {
+  enabled: boolean;
+  displayType: 'banner' | 'popup';
+  tone: 'info' | 'warning' | 'success' | 'danger';
+  title: string;
+  message: string;
+  ctaLabel: string;
+  ctaUrl: string;
+  updatedAt?: unknown;
+}
+
+export interface BroadcastRecord {
+  id: string;
+  title: string;
+  message: string;
+  channel: 'in_app' | 'email' | 'push';
+  audience: 'all' | 'verified' | 'creators' | 'admins';
+  sentBy: string;
+  sentByName: string;
+  recipientCount: number;
+  status: 'sent' | 'scheduled';
+  scheduledAt?: string;
+  createdAt?: unknown;
+}
+
+export interface SecurityLogEntry {
+  id: string;
+  eventType: string;
+  email?: string;
+  userId?: string;
+  ip?: string;
+  detail: string;
+  severity: 'info' | 'warning' | 'critical';
+  createdAt?: unknown;
+}
+
+export interface IpBlockEntry {
+  id: string;
+  ip: string;
+  reason: string;
+  blockedBy: string;
+  createdAt?: unknown;
+}
+
+export interface LanguagePack {
+  id: string;
+  code: string;
+  name: string;
+  nativeName: string;
+  isDefault: boolean;
+  enabled: boolean;
+  entries: Record<string, string>;
+  updatedAt?: unknown;
+}
+

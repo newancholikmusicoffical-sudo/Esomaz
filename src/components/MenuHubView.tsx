@@ -29,6 +29,7 @@ import {
   Users,
   UsersRound,
 } from 'lucide-react';
+import { useFeatureFlags } from '../featureFlags';
 import { UserProfile } from '../types';
 import { UserAvatar, UserBadges } from './SharedUI';
 
@@ -54,9 +55,20 @@ export function MenuHubView({
   onToggleDarkMode: () => void;
   onLogout: () => void;
 }) {
+  const { features } = useFeatureFlags();
   const [query, setQuery] = useState('');
 
-  const entries: MenuEntry[] = useMemo(
+  const flagByRoute = useMemo(() => {
+    const map = new Map<string, { name: string; status: string; visibility: string }>();
+    features.forEach((f) => {
+      if (f.route) {
+        map.set(f.route, { name: f.name, status: f.status, visibility: f.visibility });
+      }
+    });
+    return map;
+  }, [features]);
+
+  const entries: (MenuEntry & { comingSoon?: boolean })[] = useMemo(
     () => [
       // Social
       { to: '/', title: 'Home Feed', desc: 'Friends, Pages & Groups posts', icon: <Home className="w-5 h-5 text-[#0866FF]" />, group: 'Social' },
@@ -96,16 +108,32 @@ export function MenuHubView({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return entries.filter((item) => {
-      if (item.adminOnly && !isAdmin) return false;
-      if (!q) return true;
-      return (
-        item.title.toLowerCase().includes(q) ||
-        item.desc.toLowerCase().includes(q) ||
-        item.group.toLowerCase().includes(q)
-      );
-    });
-  }, [entries, isAdmin, query]);
+    return entries
+      .map((item) => {
+        const flag = item.to !== '/admin' ? flagByRoute.get(item.to) : undefined;
+        return {
+          ...item,
+          title: flag?.name && item.title !== 'Verified Badge' && item.title !== 'Security & Privacy Checkup' ? flag.name : item.title,
+          comingSoon: flag?.status === 'coming_soon',
+          _hidden:
+            Boolean(flag) &&
+            (flag?.status === 'disabled' ||
+              flag?.status === 'hidden' ||
+              (flag?.visibility === 'admin' && !isAdmin) ||
+              (flag?.visibility === 'verified' && !currentUser.isVerified && !isAdmin)),
+        };
+      })
+      .filter((item) => {
+        if (item.adminOnly && !isAdmin) return false;
+        if (item._hidden) return false;
+        if (!q) return true;
+        return (
+          item.title.toLowerCase().includes(q) ||
+          item.desc.toLowerCase().includes(q) ||
+          item.group.toLowerCase().includes(q)
+        );
+      });
+  }, [entries, flagByRoute, isAdmin, currentUser.isVerified, query]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, MenuEntry[]>();
@@ -173,8 +201,13 @@ export function MenuHubView({
                     {item.icon}
                   </div>
                   <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
-                      {item.title}
+                    <div className="text-sm font-bold text-slate-900 dark:text-white leading-snug flex flex-wrap items-center gap-1.5">
+                      <span>{item.title}</span>
+                      {'comingSoon' in item && Boolean(item.comingSoon) && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[9px] font-extrabold uppercase">
+                          Soon
+                        </span>
+                      )}
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
                       {item.desc}
