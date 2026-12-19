@@ -216,7 +216,7 @@ export function CreatorDashboardView({
   );
   const availableBalance = Math.max(
     0,
-    (privateInfo?.walletBalance || 0) + totalEarnedCreator - totalWithdrawnOrPending
+    (privateInfo?.earningsBalance || 0) + totalEarnedCreator - totalWithdrawnOrPending
   );
 
   const handleApplyMonetization = async () => {

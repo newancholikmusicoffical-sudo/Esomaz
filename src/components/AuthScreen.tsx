@@ -140,20 +140,27 @@ export async function ensureUserDocuments(user: {
         currentCity: '',
         relationshipStatus: '',
         linkedAccounts: {},
+        role: 'user',
         isVerified: false,
+        isModerator: false,
+        isAdmin: false,
+        isPopular: false,
         isBanned: false,
         isProfileLocked: false,
         monetizationStatus: 'none',
         totalViews: 0,
         followersCount: 0,
+        followingCount: 0,
         friendsCount: 0,
         isOnline: true,
+        lastSeen: serverTimestamp(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else {
       await updateDoc(userRef, {
         isOnline: true,
+        lastSeen: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
@@ -170,6 +177,7 @@ export async function ensureUserDocuments(user: {
         phone: user.phoneNumber || '',
         birthday: '',
         walletBalance: 0,
+        earningsBalance: 0,
         settings: {
           darkMode: 'light',
           language: 'bn',

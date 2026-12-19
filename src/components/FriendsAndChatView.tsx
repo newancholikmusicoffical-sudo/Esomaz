@@ -29,8 +29,8 @@ import {
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType, uploadMediaFile, validateMediaFile } from '../firebase';
 import { ChatMessage, ChatThread, FriendshipItem, UserProfile } from '../types';
-import { deterministicPairId, formatRelativeTime, sortByNewest, toMillis } from '../utils';
-import { UserAvatar, VerifiedBadge } from './SharedUI';
+import { deterministicPairId, formatLastSeen, formatRelativeTime, sortByNewest, toMillis } from '../utils';
+import { UserAvatar, UserBadges, VerifiedBadge } from './SharedUI';
 
 const QUICK_EMOJIS = ['😊', '❤️', '👍', '😂', '🎉', '🙏', '🔥', '😍'];
 
@@ -38,18 +38,22 @@ export function FriendsView({
   currentUser,
   allUsers,
   friendships,
+  followingIds,
   blockedIds,
   onOpenProfile,
   onStartChat,
+  onToggleFollowUser,
   onBlockUser,
   onToast,
 }: {
   currentUser: UserProfile;
   allUsers: UserProfile[];
   friendships: FriendshipItem[];
+  followingIds?: Set<string>;
   blockedIds: Set<string>;
   onOpenProfile: (uid: string) => void;
   onStartChat: (user: UserProfile) => void;
+  onToggleFollowUser?: (targetUid: string, targetName: string) => void;
   onBlockUser: (uid: string, name: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
@@ -259,10 +263,10 @@ export function FriendsView({
       <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
         <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
           <UserCheck className="w-5 h-5 text-emerald-600" />
-          <span>সকল বন্ধু ({acceptedFriends.length})</span>
+          <span>All Friends ({acceptedFriends.length})</span>
         </h2>
         {acceptedFriends.length === 0 ? (
-          <p className="text-sm text-slate-500">আপনার এখনো কোনো বন্ধু নেই। নিচ থেকে বন্ধু যুক্ত করুন!</p>
+          <p className="text-sm text-slate-500">No friends yet. Add people you know below!</p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {acceptedFriends.map((f) => {
@@ -284,14 +288,15 @@ export function FriendsView({
                       name={user.displayName}
                       size={42}
                       isOnline={user.isOnline}
+                      lastSeen={user.lastSeen}
                     />
                     <div className="min-w-0">
                       <div className="text-sm font-bold truncate flex items-center gap-1">
-                        {user.displayName}
-                        {user.isVerified && <VerifiedBadge size={13} />}
+                        <span className="truncate">{user.displayName}</span>
+                        <UserBadges user={user} size={13} />
                       </div>
                       <div className="text-xs text-slate-500 truncate">
-                        {user.currentCity || 'বন্ধু'}
+                        {formatLastSeen(user.lastSeen, user.isOnline, 'en')}
                       </div>
                     </div>
                   </button>
@@ -300,15 +305,15 @@ export function FriendsView({
                       type="button"
                       onClick={() => onStartChat(user)}
                       className="p-2 rounded-full bg-[#0866FF]/10 text-[#0866FF] hover:bg-[#0866FF]/20 cursor-pointer"
-                      title="মেসেজ করুন"
+                      title="Message"
                     >
                       <MessageCircle className="w-4 h-4" />
                     </button>
                     <button
                       type="button"
-                      onClick={() => removeFriendship(f, 'আনফ্রেন্ড করা হয়েছে।')}
+                      onClick={() => removeFriendship(f, 'Friend removed.')}
                       className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 hover:text-rose-600 cursor-pointer"
-                      title="আনফ্রেন্ড"
+                      title="Unfriend"
                     >
                       <UserMinus className="w-4 h-4" />
                     </button>
@@ -316,7 +321,7 @@ export function FriendsView({
                       type="button"
                       onClick={() => onBlockUser(user.uid, user.displayName)}
                       className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 hover:text-rose-600 cursor-pointer"
-                      title="ব্লক করুন"
+                      title="Block"
                     >
                       <ShieldBan className="w-4 h-4" />
                     </button>
@@ -332,52 +337,66 @@ export function FriendsView({
       <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
         <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
           <Users className="w-5 h-5 text-[#0866FF]" />
-          <span>যাদের আপনি চিনতে পারেন ({suggestions.length})</span>
+          <span>People You May Know ({suggestions.length})</span>
         </h2>
         {suggestions.length === 0 ? (
-          <p className="text-sm text-slate-500">নতুন কোনো সাজেস্টেড ব্যবহারকারী পাওয়া যায়নি।</p>
+          <p className="text-sm text-slate-500">No new suggestions right now.</p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {suggestions.map((u) => (
-              <div
-                key={u.uid}
-                className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 dark:border-slate-800"
-              >
-                <button
-                  type="button"
-                  onClick={() => onOpenProfile(u.uid)}
-                  className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+            {suggestions.map((u) => {
+              const following = followingIds?.has(u.uid) || false;
+              return (
+                <div
+                  key={u.uid}
+                  className="flex items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 dark:border-slate-800"
                 >
-                  <UserAvatar src={u.photoURL} name={u.displayName} size={42} isOnline={u.isOnline} />
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold truncate flex items-center gap-1">
-                      {u.displayName}
-                      {u.isVerified && <VerifiedBadge size={13} />}
+                  <button
+                    type="button"
+                    onClick={() => onOpenProfile(u.uid)}
+                    className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+                  >
+                    <UserAvatar
+                      src={u.photoURL}
+                      name={u.displayName}
+                      size={42}
+                      isOnline={u.isOnline}
+                      lastSeen={u.lastSeen}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold truncate flex items-center gap-1">
+                        <span className="truncate">{u.displayName}</span>
+                        <UserBadges user={u} size={13} />
+                      </div>
+                      <div className="text-xs text-slate-500 truncate">
+                        {formatLastSeen(u.lastSeen, u.isOnline, 'en')}
+                      </div>
                     </div>
-                    <div className="text-xs text-slate-500 truncate">
-                      {u.bio || u.currentCity || 'Esomaz ব্যবহারকারী'}
-                    </div>
+                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onToggleFollowUser && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleFollowUser(u.uid, u.displayName)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+                          following
+                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                            : 'border border-[#0866FF] text-[#0866FF] hover:bg-[#0866FF]/10'
+                        }`}
+                      >
+                        {following ? 'Following' : 'Follow'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => sendFriendRequest(u)}
+                      className="px-3 py-1.5 rounded-full bg-[#0866FF] text-white text-xs font-semibold hover:bg-[#0756D6] cursor-pointer"
+                    >
+                      Add
+                    </button>
                   </div>
-                </button>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => sendFriendRequest(u)}
-                    className="px-3.5 py-1.5 rounded-full bg-[#0866FF] text-white text-xs font-semibold hover:bg-[#0756D6] cursor-pointer"
-                  >
-                    বন্ধু বানান
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onStartChat(u)}
-                    className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
-                    title="মেসেজ দিন"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                  </button>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
@@ -647,10 +666,10 @@ export function ChatView({
                   <div className="min-w-0">
                     <div className="text-sm font-semibold truncate flex items-center gap-1">
                       {u.displayName}
-                      {u.isVerified && <VerifiedBadge size={12} />}
+                      <UserBadges user={u} size={12} />
                     </div>
                     <div className="text-[11px] text-slate-400 truncate">
-                      {u.isOnline ? 'অনলাইন' : 'মেসেজ পাঠান'}
+                      {formatLastSeen(u.lastSeen, u.isOnline, 'en')}
                     </div>
                   </div>
                 </button>
@@ -670,10 +689,10 @@ export function ChatView({
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
             <MessageCircle className="w-12 h-12 text-[#0866FF] mb-3 opacity-80" />
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              কাউকে সিলেক্ট করে চ্যাট শুরু করুন
+              Select a conversation to start chatting
             </h3>
             <p className="text-sm text-slate-500 mt-1">
-              আপনার মেসেজ শুধুমাত্র আপনি এবং প্রাপক দেখতে পারবেন।
+              Your messages are private between you and the recipient.
             </p>
           </div>
         ) : (
@@ -697,14 +716,15 @@ export function ChatView({
                     name={selectedPartner.displayName}
                     size={38}
                     isOnline={selectedPartner.isOnline}
+                    lastSeen={selectedPartner.lastSeen}
                   />
                   <div>
                     <div className="text-sm font-bold flex items-center gap-1">
-                      {selectedPartner.displayName}
-                      {selectedPartner.isVerified && <VerifiedBadge size={13} />}
+                      <span>{selectedPartner.displayName}</span>
+                      <UserBadges user={selectedPartner} size={13} />
                     </div>
-                    <div className="text-[11px] text-slate-500">
-                      {selectedPartner.isOnline ? 'সক্রিয় আছেন' : 'অফলাইন'}
+                    <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                      {formatLastSeen(selectedPartner.lastSeen, selectedPartner.isOnline, 'en')}
                     </div>
                   </div>
                 </button>
@@ -714,7 +734,7 @@ export function ChatView({
             <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-slate-50/50 dark:bg-slate-950/40 max-h-[54vh]">
               {messages.length === 0 ? (
                 <p className="text-xs text-slate-400 text-center py-8">
-                  হ্যালো বলুন! এটি আপনাদের কথোপকথনের শুরু।
+                  Say hello! This is the start of your conversation.
                 </p>
               ) : (
                 messages.map((m) => {

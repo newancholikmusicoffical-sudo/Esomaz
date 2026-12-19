@@ -18,13 +18,20 @@
         "relationshipStatus": { "type": "string", "maxLength": 60 },
         "linkedAccounts": { "type": "object" },
         "isVerified": { "type": "boolean" },
+        "isModerator": { "type": "boolean" },
+        "isAdmin": { "type": "boolean" },
+        "isPopular": { "type": "boolean" },
+        "role": { "type": "string", "enum": ["user", "moderator", "admin"] },
+        "emailNote": { "type": "string", "maxLength": 150 },
         "isBanned": { "type": "boolean" },
         "isProfileLocked": { "type": "boolean" },
         "monetizationStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
         "totalViews": { "type": "number" },
         "followersCount": { "type": "number" },
+        "followingCount": { "type": "number" },
         "friendsCount": { "type": "number" },
         "isOnline": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -40,6 +47,7 @@
         "phone": { "type": "string", "maxLength": 30 },
         "birthday": { "type": "string", "maxLength": 30 },
         "walletBalance": { "type": "number" },
+        "earningsBalance": { "type": "number" },
         "settings": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -320,7 +328,7 @@
         "packageName": { "type": "string", "maxLength": 100 },
         "budget": { "type": "number" },
         "durationDays": { "type": "number" },
-        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay", "card_bank_ssl"] },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay", "card", "bank", "sslcommerz", "card_bank_ssl"] },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "impressions": { "type": "number" },
         "clicks": { "type": "number" },
@@ -337,7 +345,7 @@
         "adId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "advertiserId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "advertiserName": { "type": "string", "maxLength": 100 },
-        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay", "card_bank_ssl"] },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay", "card", "bank", "sslcommerz", "card_bank_ssl"] },
         "senderNumber": { "type": "string", "minLength": 1, "maxLength": 60 },
         "trxId": { "type": "string", "minLength": 1, "maxLength": 80 },
         "amount": { "type": "number" },
@@ -477,9 +485,28 @@
         "totalAmount": { "type": "number" },
         "creatorShare": { "type": "number" },
         "platformShare": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 300 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["sourceType", "totalAmount", "creatorShare", "platformShare", "createdAt"]
+    },
+    "FundRequest": {
+      "title": "FundRequest",
+      "description": "User ad wallet fund top-up request verified by admin",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "maxLength": 100 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "upay", "card", "bank", "sslcommerz", "card_bank_ssl"] },
+        "senderNumber": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "trxId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "amount", "paymentMethod", "senderNumber", "trxId", "status", "createdAt", "updatedAt"]
     },
     "SavedItem": {
       "title": "SavedItem",
@@ -631,6 +658,10 @@
     "/invites/{inviteId}": {
       "schema": { "$ref": "#/entities/Invite" },
       "description": "Page and group invites"
+    },
+    "/fundRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/FundRequest" },
+      "description": "Ad wallet fund top-up requests"
     }
   }
 }

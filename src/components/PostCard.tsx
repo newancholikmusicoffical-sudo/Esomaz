@@ -32,6 +32,8 @@ import {
   ShieldBan,
   ThumbsUp,
   Trash2,
+  UserCheck,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { db, deleteMediaBatch, handleFirestoreError, OperationType } from '../firebase';
@@ -49,7 +51,6 @@ import {
   DEFAULT_AD_REVENUE_CONFIG,
   hasAnyActiveAdSource,
   recordMonetizedAdImpression,
-  resolveActiveFallbackAd,
   resolveVideoAdSlot,
 } from '../adUtils';
 import {
@@ -59,7 +60,7 @@ import {
   REACTION_META,
   sortByNewest,
 } from '../utils';
-import { Modal, UserAvatar, VerifiedBadge } from './SharedUI';
+import { Modal, UserAvatar, UserBadges, VerifiedBadge } from './SharedUI';
 import { VideoAdOverlay } from './VideoAdOverlay';
 
 interface PostCardProps {
@@ -73,8 +74,10 @@ interface PostCardProps {
   adNetworksConfig?: AdNetworksConfig | null;
   adRevenueConfig?: AdRevenueConfig | null;
   isSaved?: boolean;
+  isFollowing?: boolean;
   onOpenProfile: (uid: string) => void;
   onToggleSave?: (post: PostItem) => void;
+  onToggleFollowUser?: (targetUid: string, targetName: string) => void;
   onBlockUser?: (uid: string, name: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }
@@ -90,8 +93,10 @@ export function PostCard({
   adNetworksConfig = null,
   adRevenueConfig = null,
   isSaved = false,
+  isFollowing = false,
   onOpenProfile,
   onToggleSave,
+  onToggleFollowUser,
   onBlockUser,
   onToast,
 }: PostCardProps) {
@@ -128,6 +133,33 @@ export function PostCard({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [preRollActive, setPreRollActive] = useState(false);
   const [preRollFinished, setPreRollFinished] = useState(false);
+  const [failedMedia, setFailedMedia] = useState<Record<string, boolean>>({});
+  const [loadedMedia, setLoadedMedia] = useState<Record<string, boolean>>({});
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [sharedImgFailed, setSharedImgFailed] = useState(false);
+
+  useEffect(() => {
+    setFailedMedia({});
+    setLoadedMedia({});
+    setVideoFailed(false);
+    setSharedImgFailed(false);
+  }, [post.id, post.mediaURL, post.sharedPost?.originalMediaURL]);
+
+  const validImageUrls = React.useMemo(() => {
+    const raw =
+      post.mediaURLs && post.mediaURLs.length > 0
+        ? post.mediaURLs
+        : post.mediaURL
+        ? [post.mediaURL]
+        : [];
+    return raw
+      .map((u) => (typeof u === 'string' ? u.trim() : ''))
+      .filter((u) => u.length > 0 && !failedMedia[u]);
+  }, [post.mediaURL, post.mediaURLs, failedMedia]);
+
+  const trimmedVideoUrl =
+    typeof post.mediaURL === 'string' ? post.mediaURL.trim() : '';
+
   const preRollVideoAd = React.useMemo(
     () => resolveVideoAdSlot(approvedAds, adNetworksConfig, 0),
     [approvedAds, adNetworksConfig]
@@ -501,9 +533,6 @@ export function PostCard({
   };
 
   const ytId = post.linkUrl ? extractYouTubeId(post.linkUrl) : null;
-  const activeMonetizedAd = isAuthorMonetized && approvedAds.length > 0 ? approvedAds[0] : null;
-  const activeFallbackMonetizedAd =
-    isAuthorMonetized && !activeMonetizedAd ? resolveActiveFallbackAd(adNetworksConfig) : null;
   const topReactions = Object.entries(post.reactionCounts || {})
     .filter(([, count]) => (count || 0) > 0)
     .sort((a, b) => (b[1] || 0) - (a[1] || 0))
@@ -511,14 +540,18 @@ export function PostCard({
 
   const rootComments = comments.filter((c) => !c.parentCommentId);
   const getReplies = (parentId: string) => comments.filter((c) => c.parentCommentId === parentId);
+  const getAuthorBadges = (uid: string, fallbackVerified?: boolean) => {
+    const matched = allUsers.find((u) => u.uid === uid);
+    return matched || { isVerified: Boolean(fallbackVerified) };
+  };
 
   return (
-    <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-visible">
+    <article className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-visible min-w-0">
       {/* Announcement Banner */}
       {post.isAnnouncement && (
         <div className="flex items-center gap-2 px-4 py-2 bg-[#0866FF]/10 border-b border-[#0866FF]/15 text-[#0866FF] text-xs font-semibold rounded-t-2xl">
           <Pin className="w-3.5 h-3.5" />
-          <span>অ্যাডমিন ঘোষণা (পিন করা হয়েছে)</span>
+          <span>Admin Announcement (Pinned)</span>
         </div>
       )}
 
@@ -535,6 +568,7 @@ export function PostCard({
               name={post.authorName}
               size={42}
               isOnline={authorProfile?.isOnline}
+              lastSeen={authorProfile?.lastSeen}
             />
           </button>
           <div className="min-w-0">
@@ -544,12 +578,36 @@ export function PostCard({
                 onClick={() => onOpenProfile(post.authorId)}
                 className="font-bold text-slate-900 dark:text-white hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
-                <span className="truncate max-w-[180px] sm:max-w-xs">{post.authorName}</span>
-                {isAuthorVerified && <VerifiedBadge size={14} />}
+                <span className="truncate max-w-[160px] sm:max-w-xs">{post.authorName}</span>
+                <UserBadges
+                  user={authorProfile || { isVerified: isAuthorVerified }}
+                  size={14}
+                />
               </button>
+              {post.authorId !== currentUser.uid && onToggleFollowUser && (
+                <button
+                  type="button"
+                  onClick={() => onToggleFollowUser(post.authorId, post.authorName)}
+                  className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full transition-colors cursor-pointer ${
+                    isFollowing
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      : 'text-[#0866FF] hover:bg-[#0866FF]/10'
+                  }`}
+                >
+                  {isFollowing ? (
+                    <>
+                      <UserCheck className="w-3 h-3" /> Following
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-3 h-3" /> Follow
+                    </>
+                  )}
+                </button>
+              )}
               {post.feeling && (
                 <span className="text-xs text-slate-500 dark:text-slate-400">
-                  — {post.feeling} অনুভব করছেন
+                  — feeling {post.feeling}
                 </span>
               )}
               {post.communityName && (
@@ -559,7 +617,7 @@ export function PostCard({
               )}
             </div>
             <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              <span>{formatRelativeTime(post.createdAt)}</span>
+              <span>{formatRelativeTime(post.createdAt, 'en')}</span>
               <span aria-hidden="true">·</span>
               {post.privacy === 'only_me' ? (
                 <Lock className="w-3 h-3" />
@@ -572,7 +630,7 @@ export function PostCard({
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="text-[#0866FF] font-medium">
-                    স্পনসরড পার্টনারশিপ{post.brandName ? ` (${post.brandName})` : ''}
+                    Paid partnership{post.brandName ? ` (${post.brandName})` : ''}
                   </span>
                 </>
               )}
@@ -580,7 +638,7 @@ export function PostCard({
           </div>
         </div>
 
-        <div className="relative">
+        <div className="relative shrink-0">
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
@@ -674,73 +732,97 @@ export function PostCard({
         </div>
       )}
 
-      {/* Media: Image / Multi-image */}
-      {post.mediaType === 'image' && (post.mediaURL || (post.mediaURLs && post.mediaURLs.length > 0)) && (
-        <div className="mt-2 bg-slate-100 dark:bg-slate-950">
-          {post.mediaURLs && post.mediaURLs.length > 1 ? (
+      {/* Media: Image / Multi-image (hidden cleanly when empty or broken) */}
+      {post.mediaType === 'image' && validImageUrls.length > 0 && (
+        <div className="mt-2 overflow-hidden">
+          {validImageUrls.length > 1 ? (
             <div className="grid grid-cols-2 gap-1">
-              {post.mediaURLs.slice(0, 4).map((url, idx) => (
-                <img
-                  key={idx}
-                  src={url}
-                  alt={`পোস্টের ছবি ${idx + 1}`}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-56 object-cover"
-                />
+              {validImageUrls.slice(0, 4).map((url, idx) => (
+                <div key={`${url}-${idx}`} className="relative w-full h-56 overflow-hidden">
+                  {!loadedMedia[url] && (
+                    <div className="absolute inset-0 bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+                  )}
+                  <img
+                    src={url}
+                    alt={`পোস্টের ছবি ${idx + 1}`}
+                    referrerPolicy="no-referrer"
+                    onLoad={() => setLoadedMedia((prev) => ({ ...prev, [url]: true }))}
+                    onError={() => setFailedMedia((prev) => ({ ...prev, [url]: true }))}
+                    className={`w-full h-56 object-cover transition-opacity duration-200 ${
+                      loadedMedia[url] ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  />
+                </div>
               ))}
             </div>
           ) : (
-            <img
-              src={post.mediaURL || post.mediaURLs?.[0]}
-              alt="পোস্টের ছবি"
-              referrerPolicy="no-referrer"
-              className="w-full max-h-[520px] object-cover"
-            />
+            <div className="relative w-full overflow-hidden">
+              {!loadedMedia[validImageUrls[0]] && (
+                <div className="w-full h-56 bg-slate-200/70 dark:bg-slate-800/70 animate-pulse" />
+              )}
+              <img
+                src={validImageUrls[0]}
+                alt="পোস্টের ছবি"
+                referrerPolicy="no-referrer"
+                onLoad={() =>
+                  setLoadedMedia((prev) => ({ ...prev, [validImageUrls[0]]: true }))
+                }
+                onError={() =>
+                  setFailedMedia((prev) => ({ ...prev, [validImageUrls[0]]: true }))
+                }
+                className={`w-full max-h-[520px] object-cover transition-opacity duration-200 ${
+                  loadedMedia[validImageUrls[0]] ? 'opacity-100' : 'opacity-0 absolute inset-0'
+                }`}
+              />
+            </div>
           )}
         </div>
       )}
 
-      {/* Media: Video (with Pre-Roll Ad Overlay Waterfall) */}
-      {(post.mediaType === 'video' || post.mediaType === 'short') && post.mediaURL && (
-        <div className="mt-2 bg-black relative">
-          {preRollActive && preRollVideoAd ? (
-            <VideoAdOverlay
-              adSlot={preRollVideoAd}
-              onComplete={(qualified) => {
-                setPreRollActive(false);
-                setPreRollFinished(true);
-                window.setTimeout(() => {
-                  videoRef.current?.play().catch(() => undefined);
-                }, 40);
-                if (qualified && isAuthorMonetized && post.authorId !== currentUser.uid) {
-                  void recordMonetizedAdImpression({
-                    viewerUid: currentUser.uid,
-                    creatorId: post.authorId,
-                    contentId: post.id,
-                    contentType: post.mediaType === 'short' ? 'short' : 'video',
-                    revenueConfig: adRevenueConfig || DEFAULT_AD_REVENUE_CONFIG,
-                  });
-                }
-              }}
-            />
-          ) : (
-            <video
-              ref={videoRef}
-              src={post.mediaURL}
-              controls
-              playsInline
-              preload="metadata"
-              onPlay={(e) => {
-                if (!preRollFinished && preRollVideoAd) {
-                  e.currentTarget.pause();
-                  setPreRollActive(true);
-                }
-              }}
-              className="w-full max-h-[500px] mx-auto"
-            />
-          )}
-        </div>
-      )}
+      {/* Media: Video (with Pre-Roll Ad Overlay Waterfall, hidden when broken/empty) */}
+      {(post.mediaType === 'video' || post.mediaType === 'short') &&
+        trimmedVideoUrl &&
+        !videoFailed && (
+          <div className="mt-2 bg-black relative overflow-hidden">
+            {preRollActive && preRollVideoAd ? (
+              <VideoAdOverlay
+                adSlot={preRollVideoAd}
+                onComplete={(qualified) => {
+                  setPreRollActive(false);
+                  setPreRollFinished(true);
+                  window.setTimeout(() => {
+                    videoRef.current?.play().catch(() => undefined);
+                  }, 40);
+                  if (qualified && isAuthorMonetized && post.authorId !== currentUser.uid) {
+                    void recordMonetizedAdImpression({
+                      viewerUid: currentUser.uid,
+                      creatorId: post.authorId,
+                      contentId: post.id,
+                      contentType: post.mediaType === 'short' ? 'short' : 'video',
+                      revenueConfig: adRevenueConfig || DEFAULT_AD_REVENUE_CONFIG,
+                    });
+                  }
+                }}
+              />
+            ) : (
+              <video
+                ref={videoRef}
+                src={trimmedVideoUrl}
+                controls
+                playsInline
+                preload="metadata"
+                onError={() => setVideoFailed(true)}
+                onPlay={(e) => {
+                  if (!preRollFinished && preRollVideoAd) {
+                    e.currentTarget.pause();
+                    setPreRollActive(true);
+                  }
+                }}
+                className="w-full max-h-[500px] mx-auto"
+              />
+            )}
+          </div>
+        )}
 
       {/* Link Preview: YouTube / Video / Web */}
       {post.linkUrl && (
@@ -807,53 +889,23 @@ export function PostCard({
               {post.sharedPost.originalContent}
             </p>
           )}
-          {post.sharedPost.originalMediaURL && post.sharedPost.originalMediaType === 'image' && (
-            <img
-              src={post.sharedPost.originalMediaURL}
-              alt="শেয়ার করা ছবি"
-              referrerPolicy="no-referrer"
-              className="mt-2 w-full max-h-72 object-cover rounded-lg"
-            />
-          )}
-        </div>
-      )}
-
-      {/* Monetized Creator In-Post Ad Display (User Ad -> Fallback Ad Network) */}
-      {(activeMonetizedAd || activeFallbackMonetizedAd) && (
-        <div className="mt-3 mx-4 rounded-xl border border-[#0866FF]/20 bg-[#0866FF]/5 p-3 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-[11px] font-semibold text-[#0866FF]">
-              স্পন্সরড বিজ্ঞাপন
-              {!activeMonetizedAd && activeFallbackMonetizedAd
-                ? ` · ${activeFallbackMonetizedAd.networkLabel}`
-                : ''}
-            </div>
-            <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
-              {activeMonetizedAd ? activeMonetizedAd.title : activeFallbackMonetizedAd?.title}
-            </div>
-            {(activeMonetizedAd?.description || activeFallbackMonetizedAd?.description) && (
-              <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-1">
-                {activeMonetizedAd ? activeMonetizedAd.description : activeFallbackMonetizedAd?.description}
-              </p>
+          {post.sharedPost.originalMediaURL &&
+            post.sharedPost.originalMediaURL.trim() &&
+            post.sharedPost.originalMediaType === 'image' &&
+            !sharedImgFailed && (
+              <img
+                src={post.sharedPost.originalMediaURL.trim()}
+                alt="শেয়ার করা ছবি"
+                referrerPolicy="no-referrer"
+                onError={() => setSharedImgFailed(true)}
+                className="mt-2 w-full max-h-72 object-cover rounded-lg"
+              />
             )}
-          </div>
-          {(activeMonetizedAd?.targetUrl || activeFallbackMonetizedAd?.clickUrl) && (
-            <a
-              href={normalizeUrl(
-                activeMonetizedAd?.targetUrl || activeFallbackMonetizedAd?.clickUrl || ''
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="shrink-0 px-3 py-1.5 rounded-full bg-[#0866FF] text-white text-xs font-semibold hover:bg-[#0756D6]"
-            >
-              দেখুন
-            </a>
-          )}
         </div>
       )}
 
       {/* Stats Row (Clickable Likes List + Comments + Shares + Views) */}
-      <div className="flex items-center justify-between px-4 py-2.5 text-xs text-slate-500 dark:text-slate-400">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-4 py-2.5 text-xs text-slate-500 dark:text-slate-400">
         <button
           type="button"
           onClick={openLikesList}
@@ -877,17 +929,17 @@ export function PostCard({
           )}
         </button>
 
-        <div className="flex items-center gap-3 font-mono-num">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-num">
           <button
             type="button"
             onClick={() => setCommentsOpen((v) => !v)}
-            className="hover:underline cursor-pointer"
+            className="hover:underline cursor-pointer whitespace-nowrap"
           >
-            {post.commentsCount || 0} কমেন্ট
+            {post.commentsCount || 0} comments
           </button>
-          <span>{post.shareCount || 0} শেয়ার</span>
-          <span className="inline-flex items-center gap-1">
-            <Eye className="w-3.5 h-3.5" />
+          <span className="whitespace-nowrap">{post.shareCount || 0} shares</span>
+          <span className="inline-flex items-center gap-1 whitespace-nowrap">
+            <Eye className="w-3.5 h-3.5 shrink-0" />
             {post.viewsCount || 1}
           </span>
         </div>
@@ -925,14 +977,14 @@ export function PostCard({
             onTouchEnd={() => {
               if (longPressTimer.current) clearTimeout(longPressTimer.current);
             }}
-            className={`w-full min-h-[42px] rounded-xl flex items-center justify-center gap-2 text-sm font-semibold transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer ${
+            className={`w-full min-h-[42px] px-1 rounded-xl flex items-center justify-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer ${
               myReaction ? REACTION_META[myReaction].color : 'text-slate-600 dark:text-slate-300'
             }`}
           >
             {myReaction ? (
               <span className="text-base leading-none">{REACTION_META[myReaction].emoji}</span>
             ) : (
-              <ThumbsUp className="w-4 h-4" />
+              <ThumbsUp className="w-4 h-4 shrink-0" />
             )}
             <span>{myReaction ? REACTION_META[myReaction].labelBn : 'লাইক'}</span>
           </button>
@@ -941,19 +993,19 @@ export function PostCard({
         <button
           type="button"
           onClick={() => setCommentsOpen((v) => !v)}
-          className="w-full min-h-[42px] rounded-xl flex items-center justify-center gap-2 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          className="w-full min-h-[42px] px-1 rounded-xl flex items-center justify-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-semibold whitespace-nowrap text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
         >
-          <MessageCircle className="w-4 h-4" />
+          <MessageCircle className="w-4 h-4 shrink-0" />
           <span>কমেন্ট</span>
         </button>
 
         <button
           type="button"
           onClick={() => setShareModalOpen(true)}
-          className="w-full min-h-[42px] rounded-xl flex items-center justify-center gap-2 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          className="w-full min-h-[42px] px-1 rounded-xl flex items-center justify-center gap-1.5 sm:gap-2 text-xs sm:text-sm font-semibold whitespace-nowrap text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
         >
-          <Share2 className="w-4 h-4" />
-          <span>শেয়ার করুন</span>
+          <Share2 className="w-4 h-4 shrink-0" />
+          <span>Share</span>
         </button>
       </div>
 
@@ -962,9 +1014,9 @@ export function PostCard({
         <div className="border-t border-slate-100 dark:border-slate-800 px-4 py-3 space-y-3 bg-slate-50/50 dark:bg-slate-900/50 rounded-b-2xl">
           {replyTo && (
             <div className="flex items-center justify-between text-xs text-[#0866FF] bg-[#0866FF]/10 px-3 py-1.5 rounded-lg">
-              <span>{replyTo.authorName}-এর কমেন্টে রিপ্লাই দিচ্ছেন</span>
-              <button type="button" onClick={() => setReplyTo(null)} className="font-bold">
-                বাতিল
+              <span>Replying to {replyTo.authorName}</span>
+              <button type="button" onClick={() => setReplyTo(null)} className="font-bold cursor-pointer">
+                Cancel
               </button>
             </div>
           )}
@@ -975,14 +1027,14 @@ export function PostCard({
               type="text"
               value={commentText}
               onChange={(e) => setCommentText(e.target.value)}
-              placeholder={replyTo ? 'রিপ্লাই লিখুন...' : 'একটি কমেন্ট লিখুন...'}
+              placeholder={replyTo ? 'Write a reply...' : 'Write a comment...'}
               className="flex-1 h-10 px-3.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:border-[#0866FF]"
             />
             <button
               type="submit"
               disabled={commentSending || !commentText.trim()}
               className="min-h-[40px] min-w-[40px] rounded-full bg-[#0866FF] text-white flex items-center justify-center disabled:opacity-50 cursor-pointer"
-              aria-label="কমেন্ট পাঠান"
+              aria-label="Send comment"
             >
               <Send className="w-4 h-4" />
             </button>
@@ -990,7 +1042,7 @@ export function PostCard({
 
           {rootComments.length === 0 ? (
             <p className="text-xs text-slate-400 text-center py-2">
-              এখনো কোনো কমেন্ট নেই। প্রথম কমেন্ট করুন!
+              No comments yet. Be the first to comment!
             </p>
           ) : (
             <div className="space-y-2.5">
@@ -1014,20 +1066,23 @@ export function PostCard({
                             >
                               {c.authorName}
                             </button>
-                            {c.authorVerified && <VerifiedBadge size={12} />}
+                            <UserBadges
+                              user={getAuthorBadges(c.authorId, c.authorVerified)}
+                              size={12}
+                            />
                           </div>
                           <p className="text-sm text-slate-800 dark:text-slate-200 break-words">
                             {c.text}
                           </p>
                         </div>
                         <div className="flex items-center gap-3 px-2 mt-0.5 text-[11px] text-slate-500">
-                          <span>{formatRelativeTime(c.createdAt)}</span>
+                          <span>{formatRelativeTime(c.createdAt, 'en')}</span>
                           <button
                             type="button"
                             onClick={() => setReplyTo(c)}
                             className="font-semibold hover:underline cursor-pointer"
                           >
-                            রিপ্লাই
+                            Reply
                           </button>
                           {canDeleteComment && (
                             <button
@@ -1035,7 +1090,7 @@ export function PostCard({
                               onClick={() => handleDeleteComment(c.id)}
                               className="text-rose-500 font-semibold hover:underline cursor-pointer"
                             >
-                              ডিলিট
+                              Delete
                             </button>
                           )}
                         </div>
@@ -1051,23 +1106,26 @@ export function PostCard({
                               <div className="inline-block rounded-2xl bg-slate-100 dark:bg-slate-800 px-3 py-1.5">
                                 <div className="flex items-center gap-1 text-xs font-bold text-slate-900 dark:text-white">
                                   <span>{r.authorName}</span>
-                                  {r.authorVerified && <VerifiedBadge size={11} />}
+                                  <UserBadges
+                                    user={getAuthorBadges(r.authorId, r.authorVerified)}
+                                    size={11}
+                                  />
                                 </div>
                                 <p className="text-xs text-slate-800 dark:text-slate-200 break-words">
                                   {r.text}
                                 </p>
                               </div>
                               <div className="flex items-center gap-2 px-2 mt-0.5 text-[11px] text-slate-500">
-                                <span>{formatRelativeTime(r.createdAt)}</span>
+                                <span>{formatRelativeTime(r.createdAt, 'en')}</span>
                                 {(r.authorId === currentUser.uid ||
                                   post.authorId === currentUser.uid ||
                                   isAdmin) && (
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteComment(r.id)}
-                                    className="text-rose-500 hover:underline"
+                                    className="text-rose-500 hover:underline cursor-pointer"
                                   >
-                                    ডিলিট
+                                    Delete
                                   </button>
                                 )}
                               </div>

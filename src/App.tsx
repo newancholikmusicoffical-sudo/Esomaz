@@ -20,6 +20,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  increment,
   onSnapshot,
   query,
   serverTimestamp,
@@ -105,7 +106,7 @@ import {
   SavedView,
   SettingsPrivacyView,
 } from './components/SettingsAndHelpView';
-import { Modal, ToastContainer, ToastMessage, UserAvatar, VerifiedBadge } from './components/SharedUI';
+import { Modal, ToastContainer, ToastMessage, UserAvatar, UserBadges } from './components/SharedUI';
 import { ShortsView } from './components/ShortsView';
 import { SponsoredAdSlot } from './components/SponsoredAdSlot';
 
@@ -115,9 +116,11 @@ function ProfileRoute({
   posts,
   shorts,
   friendships,
+  followingIds,
   isAdmin,
   onOpenProfile,
   onStartChat,
+  onToggleFollowUser,
   onBlockUser,
   onToast,
 }: {
@@ -126,9 +129,11 @@ function ProfileRoute({
   posts: PostItem[];
   shorts: ShortItem[];
   friendships: FriendshipItem[];
+  followingIds: Set<string>;
   isAdmin: boolean;
   onOpenProfile: (uid: string) => void;
   onStartChat: (user: UserProfile) => void;
+  onToggleFollowUser: (targetUid: string, targetName: string) => void;
   onBlockUser: (uid: string, name: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
@@ -147,9 +152,11 @@ function ProfileRoute({
       posts={posts}
       shorts={shorts}
       friendships={friendships}
+      isFollowing={followingIds.has(profileUser.uid)}
       isAdmin={isAdmin}
       onOpenProfile={onOpenProfile}
       onStartChat={onStartChat}
+      onToggleFollowUser={onToggleFollowUser}
       onBlockUser={onBlockUser}
       onToast={onToast}
     />
@@ -279,6 +286,7 @@ export default function App() {
   const [approvedAds, setApprovedAds] = useState<AdCampaign[]>([]);
   const [myAds, setMyAds] = useState<AdCampaign[]>([]);
   const [friendships, setFriendships] = useState<FriendshipItem[]>([]);
+  const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
   const [blocks, setBlocks] = useState<BlockItem[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [savedItems, setSavedItems] = useState<SavedItem[]>([]);
@@ -318,28 +326,28 @@ export default function App() {
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
     const path = location.pathname;
-    let subtitle = 'হোম';
-    if (path.startsWith('/shorts')) subtitle = 'শর্টস';
-    else if (path.startsWith('/friends')) subtitle = 'বন্ধুরা';
-    else if (path.startsWith('/chat')) subtitle = 'মেসেজ';
-    else if (path.startsWith('/notifications')) subtitle = 'নোটিফিকেশন';
-    else if (path.startsWith('/search')) subtitle = 'অনুসন্ধান';
-    else if (path.startsWith('/profile')) subtitle = 'প্রোফাইল';
-    else if (path.startsWith('/pages')) subtitle = 'পেজ';
-    else if (path.startsWith('/groups')) subtitle = 'গ্রুপ';
-    else if (path.startsWith('/marketplace')) subtitle = 'মার্কেটপ্লেস';
-    else if (path.startsWith('/ads')) subtitle = 'অ্যাডস ম্যানেজার';
-    else if (path.startsWith('/creator')) subtitle = 'ক্রিয়েটর ড্যাশবোর্ড';
-    else if (path.startsWith('/saved')) subtitle = 'সেভড';
-    else if (path.startsWith('/settings/language')) subtitle = 'ভাষা';
-    else if (path.startsWith('/settings')) subtitle = 'সেটিংস ও প্রাইভেসি';
-    else if (path.startsWith('/help')) subtitle = 'হেল্প ও সাপোর্ট';
-    else if (path.startsWith('/admin')) subtitle = 'অ্যাডমিন প্যানেল';
-    else if (path.startsWith('/menu')) subtitle = 'মেনু';
+    let subtitle = 'Home';
+    if (path.startsWith('/shorts')) subtitle = 'Shorts';
+    else if (path.startsWith('/friends')) subtitle = 'Friends';
+    else if (path.startsWith('/chat')) subtitle = 'Messages';
+    else if (path.startsWith('/notifications')) subtitle = 'Notifications';
+    else if (path.startsWith('/search')) subtitle = 'Search';
+    else if (path.startsWith('/profile')) subtitle = 'Profile';
+    else if (path.startsWith('/pages')) subtitle = 'Pages';
+    else if (path.startsWith('/groups')) subtitle = 'Groups';
+    else if (path.startsWith('/marketplace')) subtitle = 'Marketplace';
+    else if (path.startsWith('/ads')) subtitle = 'Ad Center';
+    else if (path.startsWith('/creator')) subtitle = 'Creator Dashboard';
+    else if (path.startsWith('/saved')) subtitle = 'Saved';
+    else if (path.startsWith('/settings/language')) subtitle = 'Language';
+    else if (path.startsWith('/settings')) subtitle = 'Settings & Privacy';
+    else if (path.startsWith('/help')) subtitle = 'Help & Support';
+    else if (path.startsWith('/admin')) subtitle = 'Admin Panel';
+    else if (path.startsWith('/menu')) subtitle = 'Menu';
 
     document.title =
       path === '/'
-        ? 'Esomaz — বাংলাদেশের আধুনিক সোশ্যাল মিডিয়া প্ল্যাটফর্ম'
+        ? 'Esomaz — Modern Social Media Platform'
         : `${subtitle} | Esomaz`;
   }, [location.pathname]);
 
@@ -374,6 +382,7 @@ export default function App() {
         setApprovedAds([]);
         setMyAds([]);
         setFriendships([]);
+        setFollowingIds(new Set());
         setBlocks([]);
         setNotifications([]);
         setSavedItems([]);
@@ -383,6 +392,43 @@ export default function App() {
 
     return unsub;
   }, []);
+
+  // Real-time presence heartbeat (isOnline + lastSeen) with visibilitychange & unload updates
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const userRef = doc(db, 'users', firebaseUser.uid);
+
+    const setPresence = (online: boolean) => {
+      updateDoc(userRef, {
+        isOnline: online,
+        lastSeen: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined);
+    };
+
+    setPresence(true);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setPresence(true);
+      }
+    }, 60_000);
+
+    const handleVisibility = () => {
+      setPresence(document.visibilityState === 'visible');
+    };
+    const handleUnload = () => {
+      setPresence(false);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('beforeunload', handleUnload);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, [firebaseUser]);
 
   // Handle ?post=id or ?short=id deep links
   useEffect(() => {
@@ -642,6 +688,23 @@ export default function App() {
 
     unsubs.push(
       onSnapshot(
+        query(collection(db, 'follows'), where('followerId', '==', uid)),
+        (snap) => {
+          const next = new Set<string>();
+          snap.docs.forEach((d) => {
+            const data = d.data() as { targetType?: string; targetId?: string };
+            if (data.targetType === 'user' && data.targetId) {
+              next.add(data.targetId);
+            }
+          });
+          setFollowingIds(next);
+        },
+        () => undefined
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
         query(collection(db, 'blocks'), where('blockerId', '==', uid)),
         (snap) => {
           setBlocks(
@@ -775,7 +838,9 @@ export default function App() {
   }, [firebaseUser, allUsers]);
 
   const isAdmin = Boolean(
-    firebaseUser?.email && firebaseUser.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()
+    (firebaseUser?.email && firebaseUser.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()) ||
+      currentUser?.isAdmin ||
+      currentUser?.role === 'admin'
   );
 
   const friendIds = useMemo(() => {
@@ -903,19 +968,72 @@ export default function App() {
     }
   };
 
+  const handleToggleFollowUser = useCallback(
+    async (targetUid: string, targetName: string) => {
+      if (!currentUser || !targetUid || targetUid === currentUser.uid) return;
+      const followDocId = `${currentUser.uid}_user_${targetUid}`;
+      const alreadyFollowing = followingIds.has(targetUid);
+      try {
+        if (alreadyFollowing) {
+          await deleteDoc(doc(db, 'follows', followDocId));
+          await updateDoc(doc(db, 'users', targetUid), {
+            followersCount: increment(-1),
+            updatedAt: serverTimestamp(),
+          }).catch(() => undefined);
+          await updateDoc(doc(db, 'users', currentUser.uid), {
+            followingCount: increment(-1),
+            updatedAt: serverTimestamp(),
+          }).catch(() => undefined);
+          onToast('info', `Unfollowed ${targetName}.`);
+        } else {
+          await setDoc(doc(db, 'follows', followDocId), {
+            followerId: currentUser.uid,
+            targetId: targetUid,
+            targetType: 'user',
+            createdAt: serverTimestamp(),
+          });
+          await updateDoc(doc(db, 'users', targetUid), {
+            followersCount: increment(1),
+            updatedAt: serverTimestamp(),
+          }).catch(() => undefined);
+          await updateDoc(doc(db, 'users', currentUser.uid), {
+            followingCount: increment(1),
+            updatedAt: serverTimestamp(),
+          }).catch(() => undefined);
+          await addDoc(collection(db, 'notifications'), {
+            userId: targetUid,
+            actorId: currentUser.uid,
+            actorName: currentUser.displayName,
+            actorPhoto: currentUser.photoURL || '',
+            type: 'follow',
+            message: `${currentUser.displayName} started following you.`,
+            targetId: currentUser.uid,
+            isRead: false,
+            createdAt: serverTimestamp(),
+          }).catch(() => undefined);
+          onToast('success', `You are now following ${targetName}!`);
+        }
+      } catch {
+        onToast('error', 'Could not update follow status.');
+      }
+    },
+    [currentUser, followingIds, onToast]
+  );
+
   const handleLogout = async () => {
     try {
       if (currentUser) {
         await updateDoc(doc(db, 'users', currentUser.uid), {
           isOnline: false,
+          lastSeen: serverTimestamp(),
           updatedAt: serverTimestamp(),
         }).catch(() => undefined);
       }
       await signOut(auth);
       navigate('/', { replace: true });
-      onToast('info', 'লগ আউট সম্পন্ন হয়েছে।');
+      onToast('info', 'Logged out successfully.');
     } catch {
-      onToast('error', 'লগ আউট করতে সমস্যা হয়েছে।');
+      onToast('error', 'Failed to log out.');
     }
   };
 
@@ -1133,11 +1251,11 @@ export default function App() {
               src={currentUser.photoURL}
               name={currentUser.displayName}
               size={34}
-              isOnline={currentUser.isOnline}
+              isOnline={true}
             />
             <span className="text-sm font-bold truncate flex items-center gap-1">
               <span className="truncate">{currentUser.displayName}</span>
-              {currentUser.isVerified && <VerifiedBadge size={14} />}
+              <UserBadges user={currentUser} size={14} />
             </span>
           </Link>
 
@@ -1181,7 +1299,7 @@ export default function App() {
         </aside>
 
         {/* Center Main Column (Real Multi-Page Routes) */}
-        <main className={`flex-1 min-w-0 mx-auto ${isWideView ? 'max-w-5xl' : 'max-w-2xl'}`}>
+        <main className={`flex-1 w-full min-w-0 mx-auto ${isWideView ? 'max-w-5xl' : 'max-w-2xl'}`}>
           <Routes>
             <Route
               path="/"
@@ -1196,6 +1314,7 @@ export default function App() {
                   adNetworksConfig={adNetworksConfig}
                   adRevenueConfig={adRevenueConfig}
                   friendIds={friendIds}
+                  followingIds={followingIds}
                   blockedIds={blockedIds}
                   savedIds={savedIds}
                   isAdmin={isAdmin}
@@ -1205,6 +1324,7 @@ export default function App() {
                   onOpenProfile={handleOpenProfile}
                   onOpenShorts={() => navigate('/shorts')}
                   onToggleSave={handleToggleSave}
+                  onToggleFollowUser={handleToggleFollowUser}
                   onBlockUser={handleBlockUser}
                   onToast={onToast}
                 />
@@ -1235,9 +1355,11 @@ export default function App() {
                   currentUser={currentUser}
                   allUsers={allUsers}
                   friendships={friendships}
+                  followingIds={followingIds}
                   blockedIds={blockedIds}
                   onOpenProfile={handleOpenProfile}
                   onStartChat={handleStartChat}
+                  onToggleFollowUser={handleToggleFollowUser}
                   onBlockUser={handleBlockUser}
                   onToast={onToast}
                 />
@@ -1278,9 +1400,11 @@ export default function App() {
                   posts={posts}
                   pages={pages}
                   groups={groups}
+                  followingIds={followingIds}
                   isAdmin={isAdmin}
                   onOpenProfile={handleOpenProfile}
                   onStartChat={handleStartChat}
+                  onToggleFollowUser={handleToggleFollowUser}
                   onOpenPage={(id) => navigate(`/pages/${id}`)}
                   onOpenGroup={(id) => navigate(`/groups/${id}`)}
                   onToast={onToast}
@@ -1309,9 +1433,11 @@ export default function App() {
                   posts={posts}
                   shorts={shorts}
                   friendships={friendships}
+                  followingIds={followingIds}
                   isAdmin={isAdmin}
                   onOpenProfile={handleOpenProfile}
                   onStartChat={handleStartChat}
+                  onToggleFollowUser={handleToggleFollowUser}
                   onBlockUser={handleBlockUser}
                   onToast={onToast}
                 />
@@ -1326,9 +1452,11 @@ export default function App() {
                   posts={posts}
                   shorts={shorts}
                   friendships={friendships}
+                  followingIds={followingIds}
                   isAdmin={isAdmin}
                   onOpenProfile={handleOpenProfile}
                   onStartChat={handleStartChat}
+                  onToggleFollowUser={handleToggleFollowUser}
                   onBlockUser={handleBlockUser}
                   onToast={onToast}
                 />
@@ -1421,6 +1549,7 @@ export default function App() {
               element={
                 <AdsManagerView
                   currentUser={currentUser}
+                  privateInfo={privateInfo}
                   adPackages={adPackages}
                   myAds={myAds}
                   paymentConfig={paymentConfig}
@@ -1532,9 +1661,9 @@ export default function App() {
                     <div className="min-w-0 flex-1">
                       <div className="text-base font-bold flex items-center gap-1.5">
                         <span className="truncate">{currentUser.displayName}</span>
-                        {currentUser.isVerified && <VerifiedBadge size={15} />}
+                        <UserBadges user={currentUser} size={15} />
                       </div>
-                      <div className="text-xs text-slate-500">আপনার প্রোফাইল দেখুন ও এডিট করুন</div>
+                      <div className="text-xs text-slate-500">View and edit your profile</div>
                     </div>
                   </Link>
 
@@ -1609,17 +1738,17 @@ export default function App() {
             {/* Contacts / Quick Chat */}
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500">সক্রিয় বন্ধুরা ({friendUsers.length})</span>
+                <span className="text-xs font-bold text-slate-500">Contacts ({friendUsers.length})</span>
                 <Link
                   to="/friends"
                   className="text-xs font-semibold text-[#0866FF] hover:underline"
                 >
-                  সব দেখুন
+                  See all
                 </Link>
               </div>
               {friendUsers.length === 0 ? (
                 <p className="text-xs text-slate-400 py-2">
-                  বন্ধু যুক্ত করলে এখান থেকেই সরাসরি চ্যাট করতে পারবেন।
+                  Add friends to start chatting directly from here.
                 </p>
               ) : (
                 <div className="space-y-1">
@@ -1634,10 +1763,11 @@ export default function App() {
                         name={friend.displayName}
                         size={32}
                         isOnline={friend.isOnline}
+                        lastSeen={friend.lastSeen}
                       />
                       <span className="text-xs font-semibold truncate flex items-center gap-1">
                         <span className="truncate">{friend.displayName}</span>
-                        {friend.isVerified && <VerifiedBadge size={12} />}
+                        <UserBadges user={friend} size={12} />
                       </span>
                     </Link>
                   ))}
@@ -1656,7 +1786,7 @@ export default function App() {
             alt="Esomaz"
             className="w-5 h-5 rounded-md object-contain bg-slate-950 p-0.5"
           />
-          <span>© ২০২৬ Esomaz — বাংলাদেশের আধুনিক সোশ্যাল মিডিয়া প্ল্যাটফর্ম</span>
+          <span>© 2026 Esomaz — Modern Social Media Platform</span>
         </div>
         <div className="flex flex-wrap items-center gap-4 font-medium">
           <Link to="/" className="hover:text-[#0866FF] transition-colors">

@@ -18,22 +18,65 @@ export function sortByNewest<T extends { createdAt?: unknown }>(items: T[]): T[]
   return [...items].sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
 }
 
-export function formatRelativeTime(ts: unknown, lang = 'bn'): string {
+export function formatRelativeTime(ts: unknown, lang = 'en'): string {
   const ms = toMillis(ts);
-  if (!ms) return lang === 'en' ? 'Just now' : 'এইমাত্র';
+  if (!ms) return lang === 'bn' ? 'এইমাত্র' : 'Just now';
   const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (diffSec < 60) return lang === 'en' ? 'Just now' : 'এইমাত্র';
+  if (diffSec < 60) return lang === 'bn' ? 'এইমাত্র' : 'Just now';
   const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return lang === 'en' ? `${mins}m ago` : `${mins} মিনিট আগে`;
+  if (mins < 60) return lang === 'bn' ? `${mins} মিনিট আগে` : `${mins}m ago`;
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return lang === 'en' ? `${hours}h ago` : `${hours} ঘণ্টা আগে`;
+  if (hours < 24) return lang === 'bn' ? `${hours} ঘণ্টা আগে` : `${hours}h ago`;
   const days = Math.floor(hours / 24);
-  if (days < 7) return lang === 'en' ? `${days}d ago` : `${days} দিন আগে`;
-  return new Date(ms).toLocaleDateString(lang === 'en' ? 'en-US' : 'bn-BD', {
+  if (days < 7) return lang === 'bn' ? `${days} দিন আগে` : `${days}d ago`;
+  return new Date(ms).toLocaleDateString(lang === 'bn' ? 'bn-BD' : 'en-US', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
   });
+}
+
+export function isUserRecentlyActive(
+  user?: { isOnline?: boolean; lastSeen?: unknown } | null
+): boolean {
+  if (!user || !user.isOnline) return false;
+  const ms = toMillis(user.lastSeen);
+  if (!ms) return true;
+  // Consider user online if heartbeat was within the last 3 minutes
+  return Date.now() - ms < 3 * 60 * 1000;
+}
+
+export function formatLastSeen(
+  ts: unknown,
+  isOnline?: boolean,
+  lang = 'en'
+): string {
+  if (isUserRecentlyActive({ isOnline, lastSeen: ts })) {
+    return lang === 'bn' ? 'অনলাইন' : 'Active now';
+  }
+  const ms = toMillis(ts);
+  if (!ms) {
+    return lang === 'bn' ? 'অফলাইন' : 'Offline';
+  }
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) {
+    return lang === 'bn' ? 'এইমাত্র সক্রিয় ছিলেন' : 'Active just now';
+  }
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) {
+    return lang === 'bn' ? `${mins} মিনিট আগে সক্রিয়` : `Active ${mins}m ago`;
+  }
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) {
+    return lang === 'bn' ? `${hours} ঘণ্টা আগে সক্রিয়` : `Active ${hours}h ago`;
+  }
+  const days = Math.floor(hours / 24);
+  if (days < 7) {
+    return lang === 'bn' ? `${days} দিন আগে সক্রিয়` : `${days}d ago`;
+  }
+  return lang === 'bn'
+    ? `সর্বশেষ দেখা: ${new Date(ms).toLocaleDateString('bn-BD', { day: 'numeric', month: 'short' })}`
+    : `Last seen ${new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 }
 
 export function extractYouTubeId(url: string): string | null {
@@ -81,7 +124,7 @@ export function deterministicPairId(uidA: string, uidB: string): string {
 }
 
 export function getInitials(name?: string): string {
-  if (!name) return 'ব';
+  if (!name) return 'U';
   const parts = name.trim().split(/\s+/);
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();

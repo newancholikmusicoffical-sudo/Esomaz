@@ -26,10 +26,11 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { db, deleteMediaByUrl, uploadMediaFile } from '../firebase';
+import { useLanguage } from '../i18n';
 import { FriendshipItem, PostItem, ShortItem, UserProfile } from '../types';
-import { deterministicPairId, formatRelativeTime, normalizeUrl } from '../utils';
+import { deterministicPairId, formatLastSeen, formatRelativeTime, normalizeUrl } from '../utils';
 import { PostCard } from './PostCard';
-import { Modal, UserAvatar, VerifiedBadge } from './SharedUI';
+import { Modal, UserAvatar, UserBadges } from './SharedUI';
 
 export function ProfileView({
   profileUser,
@@ -38,9 +39,11 @@ export function ProfileView({
   posts,
   shorts,
   friendships,
+  isFollowing: isFollowingProp,
   isAdmin,
   onOpenProfile,
   onStartChat,
+  onToggleFollowUser,
   onBlockUser,
   onToast,
 }: {
@@ -50,15 +53,23 @@ export function ProfileView({
   posts: PostItem[];
   shorts: ShortItem[];
   friendships: FriendshipItem[];
+  isFollowing?: boolean;
   isAdmin: boolean;
   onOpenProfile: (uid: string) => void;
   onStartChat: (user: UserProfile) => void;
+  onToggleFollowUser?: (targetUid: string, targetName: string) => void;
   onBlockUser: (uid: string, name: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
+  const { lang } = useLanguage();
+  const isBn = lang === 'bn';
   const [tab, setTab] = useState<'posts' | 'shorts' | 'about' | 'friends' | 'photos'>('posts');
-  const [isFollowing, setIsFollowing] = useState(false);
+  const [localFollowing, setLocalFollowing] = useState(false);
+  const isFollowing = isFollowingProp !== undefined ? isFollowingProp : localFollowing;
   const [editOpen, setEditOpen] = useState(false);
+  const [coverFailed, setCoverFailed] = useState(false);
+  const [failedPhotoIds, setFailedPhotoIds] = useState<Record<string, boolean>>({});
+  const [failedShortIds, setFailedShortIds] = useState<Record<string, boolean>>({});
 
   const [displayName, setDisplayName] = useState(profileUser.displayName);
   const [bio, setBio] = useState(profileUser.bio || '');
@@ -90,14 +101,17 @@ export function ProfileView({
     setWhatsapp(profileUser.linkedAccounts?.whatsapp || '');
     setYoutube(profileUser.linkedAccounts?.youtube || '');
     setTiktok(profileUser.linkedAccounts?.tiktok || '');
+    setCoverFailed(false);
+    setFailedPhotoIds({});
+    setFailedShortIds({});
   }, [profileUser]);
 
   useEffect(() => {
-    if (isMe) return;
+    if (isMe || isFollowingProp !== undefined) return;
     getDoc(doc(db, 'follows', followId))
-      .then((s) => setIsFollowing(s.exists()))
+      .then((s) => setLocalFollowing(s.exists()))
       .catch(() => undefined);
-  }, [followId, isMe]);
+  }, [followId, isMe, isFollowingProp]);
 
   const friendship = useMemo(() => {
     const pairId = deterministicPairId(currentUser.uid, profileUser.uid);
@@ -120,8 +134,26 @@ export function ProfileView({
   );
 
   const userPhotos = useMemo(
-    () => userPosts.filter((p) => p.mediaType === 'image' && p.mediaURL),
-    [userPosts]
+    () =>
+      userPosts.filter(
+        (p) =>
+          p.mediaType === 'image' &&
+          typeof p.mediaURL === 'string' &&
+          p.mediaURL.trim().length > 0 &&
+          !failedPhotoIds[p.id]
+      ),
+    [userPosts, failedPhotoIds]
+  );
+
+  const visibleUserShorts = useMemo(
+    () =>
+      userShorts.filter(
+        (s) =>
+          typeof s.videoURL === 'string' &&
+          s.videoURL.trim().length > 0 &&
+          !failedShortIds[s.id]
+      ),
+    [userShorts, failedShortIds]
   );
 
   const profileFriends = useMemo(() => {
@@ -142,8 +174,12 @@ export function ProfileView({
           followersCount: increment(-1),
           updatedAt: serverTimestamp(),
         }).catch(() => undefined);
-        setIsFollowing(false);
-        onToast('info', 'আনফলো করা হয়েছে।');
+        await updateDoc(doc(db, 'users', currentUser.uid), {
+          followingCount: increment(-1),
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+        setLocalFollowing(false);
+        onToast('info', 'Unfollowed.');
       } else {
         await setDoc(doc(db, 'follows', followId), {
           followerId: currentUser.uid,
@@ -155,11 +191,15 @@ export function ProfileView({
           followersCount: increment(1),
           updatedAt: serverTimestamp(),
         }).catch(() => undefined);
-        setIsFollowing(true);
-        onToast('success', `${profileUser.displayName}-কে ফলো করছেন!`);
+        await updateDoc(doc(db, 'users', currentUser.uid), {
+          followingCount: increment(1),
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+        setLocalFollowing(true);
+        onToast('success', `You are now following ${profileUser.displayName}!`);
       }
     } catch {
-      onToast('error', 'ফলো আপডেট করা যায়নি।');
+      onToast('error', 'Could not update follow status.');
     }
   };
 
@@ -257,21 +297,23 @@ export function ProfileView({
   const isLockedForViewer = Boolean(profileUser.isProfileLocked && !isMe && friendship?.status !== 'accepted' && !isAdmin);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 min-w-0 w-full">
       {/* Cover & Avatar Header Card */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs">
-        <div className="relative h-44 sm:h-60 bg-gradient-to-br from-[#0866FF] via-sky-500 to-blue-700">
-          {profileUser.coverURL && (
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs">
+        {/* Cover Banner: overflow-hidden & z-0 scoped strictly to the banner */}
+        <div className="relative z-0 h-40 sm:h-56 md:h-60 w-full rounded-t-2xl overflow-hidden bg-gradient-to-br from-[#0866FF] via-sky-500 to-blue-700">
+          {profileUser.coverURL && profileUser.coverURL.trim() && !coverFailed && (
             <img
-              src={profileUser.coverURL}
+              src={profileUser.coverURL.trim()}
               alt="কভার ছবি"
               referrerPolicy="no-referrer"
+              onError={() => setCoverFailed(true)}
               className="w-full h-full object-cover"
             />
           )}
           {isMe && (
-            <label className="absolute bottom-3 right-3 px-3 py-1.5 rounded-xl bg-black/60 text-white text-xs font-semibold flex items-center gap-1.5 backdrop-blur-xs cursor-pointer hover:bg-black/75">
-              <Camera className="w-3.5 h-3.5" />
+            <label className="absolute bottom-2.5 right-2.5 sm:bottom-3 sm:right-3 z-10 px-2.5 sm:px-3 py-1.5 rounded-xl bg-black/60 text-white text-xs font-semibold inline-flex items-center gap-1.5 backdrop-blur-xs cursor-pointer hover:bg-black/75 whitespace-nowrap shrink-0">
+              <Camera className="w-3.5 h-3.5 shrink-0" />
               <span>কভার পরিবর্তন</span>
               <input
                 type="file"
@@ -286,131 +328,171 @@ export function ProfileView({
           )}
         </div>
 
-        <div className="px-4 sm:px-6 pb-5">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 -mt-12 sm:-mt-14 mb-4">
-            <div className="flex flex-col sm:flex-row sm:items-end gap-4">
-              <div className="relative inline-block w-24 h-24 sm:w-28 sm:h-28 rounded-full ring-4 ring-white dark:ring-slate-900 bg-white dark:bg-slate-800">
-                <UserAvatar
-                  src={profileUser.photoURL}
-                  name={profileUser.displayName}
-                  size={112}
-                  className="w-full h-full"
-                />
-                {isMe && (
-                  <label className="absolute bottom-1 right-1 w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center shadow-md cursor-pointer">
-                    <Camera className="w-4 h-4" />
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void handleQuickImageUpload(f, 'photoURL');
-                      }}
-                    />
-                  </label>
-                )}
-              </div>
+        {/* Profile Info Area: Only the circular avatar overlaps the bottom edge of the cover */}
+        <div className="px-4 sm:px-6 pb-4 sm:pb-5">
+          <div className="flex flex-col sm:flex-row sm:items-start gap-3 sm:gap-4 mb-4">
+            {/* Avatar Only Overlap */}
+            <div className="relative z-10 -mt-12 sm:-mt-14 w-24 h-24 sm:w-28 sm:h-28 shrink-0 rounded-full ring-4 ring-white dark:ring-slate-900 bg-white dark:bg-slate-800">
+              <UserAvatar
+                src={profileUser.photoURL}
+                name={profileUser.displayName}
+                size={112}
+                responsive
+                isOnline={profileUser.isOnline}
+                lastSeen={profileUser.lastSeen}
+                className="w-full h-full"
+              />
+              {isMe && (
+                <label
+                  title="প্রোফাইল ছবি পরিবর্তন"
+                  className="absolute bottom-0.5 right-0.5 z-20 w-8 h-8 rounded-full bg-slate-900 text-white border-2 border-white dark:border-slate-900 flex items-center justify-center shadow-md cursor-pointer hover:bg-slate-800"
+                >
+                  <Camera className="w-4 h-4" />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleQuickImageUpload(f, 'photoURL');
+                    }}
+                  />
+                </label>
+              )}
+            </div>
 
-              <div className="pb-1">
-                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <span>{profileUser.displayName}</span>
-                  {profileUser.isVerified && <VerifiedBadge size={18} />}
+            {/* Name, Badges, Meta & Actions sit cleanly BELOW the cover banner */}
+            <div className="flex-1 min-w-0 pt-1 sm:pt-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+              <div className="min-w-0 space-y-1.5 flex-1 basis-[220px]">
+                <h1 className="text-xl sm:text-2xl font-bold leading-tight text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5 break-words">
+                  <span className="break-words">{profileUser.displayName}</span>
+                  <UserBadges user={profileUser} size={18} />
                   {profileUser.isProfileLocked && (
-                    <span title="লক করা প্রোফাইল" className="inline-flex">
+                    <span title="Locked Profile" className="inline-flex shrink-0">
                       <Lock className="w-4 h-4 text-slate-400" />
                     </span>
                   )}
                 </h1>
-                <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5 font-mono-num">
-                  <span>@{profileUser.username || 'user'}</span>
-                  <span>·</span>
-                  <span>{profileUser.followersCount || 0} ফলোয়ার</span>
-                  <span>·</span>
-                  <span>{profileUser.friendsCount || 0} বন্ধু</span>
+                <UserBadges user={profileUser} showLabels />
+                <div className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono-num">
+                  <span className="whitespace-nowrap shrink-0">
+                    @{profileUser.username || 'user'}
+                  </span>
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+                    <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+                    <strong className="text-slate-800 dark:text-slate-200">{profileUser.followersCount || 0}</strong>
+                    <span>{isBn ? 'ফলোয়ার' : 'followers'}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+                    <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+                    <strong className="text-slate-800 dark:text-slate-200">{profileUser.followingCount || 0}</strong>
+                    <span>{isBn ? 'ফলোয়িং' : 'following'}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+                    <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+                    <strong className="text-slate-800 dark:text-slate-200">{profileUser.friendsCount || 0}</strong>
+                    <span>{isBn ? 'বন্ধু' : 'friends'}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 text-emerald-600 dark:text-emerald-400 font-medium">
+                    <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+                    <span>{formatLastSeen(profileUser.lastSeen, profileUser.isOnline, lang)}</span>
+                  </span>
                 </div>
               </div>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {isMe ? (
-                <button
-                  type="button"
-                  onClick={() => setEditOpen(true)}
-                  className="px-4 py-2 rounded-full bg-[#0866FF] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#0756D6] cursor-pointer"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span>প্রোফাইল এডিট</span>
-                </button>
-              ) : (
-                <>
+              <div className="flex flex-wrap items-center gap-2 shrink-0 max-w-full">
+                {isMe ? (
                   <button
                     type="button"
-                    onClick={handleFriendAction}
-                    className="px-4 py-2 rounded-full bg-[#0866FF] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    onClick={() => setEditOpen(true)}
+                    className="px-4 py-2 rounded-full bg-[#0866FF] text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#0756D6] cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    {friendship?.status === 'accepted' ? (
-                      <>
-                        <UserCheck className="w-3.5 h-3.5" />
-                        <span>বন্ধু</span>
-                      </>
-                    ) : friendship?.status === 'pending' ? (
-                      <span>
-                        {friendship.receiverId === currentUser.uid ? 'রিকোয়েস্ট গ্রহণ করুন' : 'রিকোয়েস্ট পাঠানো'}
-                      </span>
-                    ) : (
-                      <>
-                        <UserPlus className="w-3.5 h-3.5" />
-                        <span>বন্ধু বানান</span>
-                      </>
-                    )}
+                    <Pencil className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isBn ? 'প্রোফাইল এডিট' : 'Edit Profile'}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleToggleFollow}
-                    className="px-4 py-2 rounded-full border border-slate-300 dark:border-slate-700 text-xs font-semibold cursor-pointer"
-                  >
-                    {isFollowing ? 'ফলো করছেন' : 'ফলো করুন'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onStartChat(profileUser)}
-                    className="px-4 py-2 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    <span>মেসেজ</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onBlockUser(profileUser.uid, profileUser.displayName)}
-                    className="p-2 rounded-full bg-slate-100 dark:bg-slate-800 text-rose-600 cursor-pointer"
-                    title="ব্লক করুন"
-                  >
-                    <ShieldBan className="w-4 h-4" />
-                  </button>
-                </>
-              )}
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleFriendAction}
+                      className="px-3.5 py-2 rounded-full bg-[#0866FF] text-white text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#0756D6] cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {friendship?.status === 'accepted' ? (
+                        <>
+                          <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                          <span>{isBn ? 'বন্ধু' : 'Friends'}</span>
+                        </>
+                      ) : friendship?.status === 'pending' ? (
+                        <span>
+                          {friendship.receiverId === currentUser.uid
+                            ? isBn ? 'গ্রহণ করুন' : 'Accept Request'
+                            : isBn ? 'অনুরোধ পাঠানো হয়েছে' : 'Request Sent'}
+                        </span>
+                      ) : (
+                        <>
+                          <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                          <span>{isBn ? 'বন্ধু হন' : 'Add Friend'}</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onToggleFollowUser
+                          ? onToggleFollowUser(profileUser.uid, profileUser.displayName)
+                          : handleToggleFollow()
+                      }
+                      className={`px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                        isFollowing
+                          ? 'bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100'
+                          : 'border border-[#0866FF] text-[#0866FF] hover:bg-[#0866FF]/10'
+                      }`}
+                    >
+                      {isFollowing ? (isBn ? 'ফলো করছেন' : 'Following') : (isBn ? 'ফলো করুন' : 'Follow')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onStartChat(profileUser)}
+                      className="px-3.5 py-2 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isBn ? 'মেসেজ' : 'Message'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onBlockUser(profileUser.uid, profileUser.displayName)}
+                      className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 text-rose-600 inline-flex items-center justify-center hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0"
+                      title={isBn ? 'ব্লক' : 'Block'}
+                      aria-label={isBn ? 'ব্লক' : 'Block'}
+                    >
+                      <ShieldBan className="w-4 h-4" />
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
           {profileUser.bio && (
-            <p className="text-sm text-slate-700 dark:text-slate-300 mb-4">{profileUser.bio}</p>
+            <p className="text-sm text-slate-700 dark:text-slate-300 mb-3 break-words">
+              {profileUser.bio}
+            </p>
           )}
 
           {/* Profile Tabs */}
-          <div className="flex items-center gap-1 border-t border-slate-100 dark:border-slate-800 pt-2 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1 border-t border-slate-100 dark:border-slate-800 pt-2.5 overflow-x-auto no-scrollbar -mx-1 px-1">
             {[
-              { id: 'posts', label: 'পোস্টসমূহ' },
-              { id: 'shorts', label: 'শর্টস ও ভিডিও' },
-              { id: 'about', label: 'পরিচিতি' },
-              { id: 'friends', label: 'বন্ধুরা' },
-              { id: 'photos', label: 'ছবি' },
+              { id: 'posts', label: isBn ? 'পোস্ট' : 'Posts' },
+              { id: 'shorts', label: isBn ? 'শর্টস ও ভিডিও' : 'Shorts & Videos' },
+              { id: 'about', label: isBn ? 'পরিচিতি' : 'About' },
+              { id: 'friends', label: isBn ? 'বন্ধুরা' : 'Friends' },
+              { id: 'photos', label: isBn ? 'ছবি' : 'Photos' },
             ].map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id as typeof tab)}
-                className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   tab === t.id
                     ? 'bg-[#0866FF]/10 text-[#0866FF]'
                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -424,15 +506,15 @@ export function ProfileView({
       </div>
 
       {isLockedForViewer ? (
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-8 text-center">
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-6 sm:p-8 text-center">
           <Lock className="w-10 h-10 text-[#0866FF] mx-auto mb-2" />
-          <h3 className="text-base font-bold">{profileUser.displayName} তার প্রোফাইল লক করেছেন</h3>
+          <h3 className="text-base font-bold break-words">{profileUser.displayName} তার প্রোফাইল লক করেছেন</h3>
           <p className="text-sm text-slate-500 mt-1">শুধুমাত্র তার বন্ধুরা পোস্ট ও ছবি দেখতে পারবেন।</p>
         </div>
       ) : (
         <>
           {tab === 'posts' && (
-            <div className="space-y-4">
+            <div className="space-y-4 min-w-0">
               {userPosts.length === 0 ? (
                 <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500">
                   এখনো কোনো পোস্ট করা হয়নি।
@@ -455,21 +537,28 @@ export function ProfileView({
           )}
 
           {tab === 'shorts' && (
-            <div className="space-y-4">
-              {userShorts.length === 0 && userPosts.filter((p) => p.mediaType === 'video' || p.mediaType === 'short').length === 0 ? (
+            <div className="space-y-4 min-w-0">
+              {visibleUserShorts.length === 0 ? (
                 <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-8 text-center text-sm text-slate-500">
                   কোনো শর্টস বা ভিডিও নেই।
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {userShorts.map((sh) => (
+                  {visibleUserShorts.map((sh) => (
                     <div
                       key={sh.id}
                       className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden"
                     >
-                      <video src={sh.videoURL} controls className="w-full h-64 bg-black object-cover" />
-                      <div className="p-3">
-                        <div className="text-sm font-bold">{sh.title || 'শর্টস ভিডিও'}</div>
+                      <video
+                        src={sh.videoURL}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        onError={() => setFailedShortIds((prev) => ({ ...prev, [sh.id]: true }))}
+                        className="w-full h-64 bg-black object-cover"
+                      />
+                      <div className="p-3 min-w-0">
+                        <div className="text-sm font-bold break-words">{sh.title || 'শর্টস ভিডিও'}</div>
                         <div className="text-xs text-slate-500 mt-0.5 font-mono-num">
                           {sh.viewsCount || 0} ভিউ · {sh.likesCount || 0} লাইক
                         </div>
@@ -482,22 +571,22 @@ export function ProfileView({
           )}
 
           {tab === 'about' && (
-            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-3.5 text-sm">
-              <div className="flex items-center gap-3">
-                <Briefcase className="w-4 h-4 text-[#0866FF]" />
-                <span>কর্মস্থল: {profileUser.work || 'উল্লেখ করা হয়নি'}</span>
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3.5 text-sm min-w-0">
+              <div className="flex items-start gap-3 min-w-0">
+                <Briefcase className="w-4 h-4 text-[#0866FF] shrink-0 mt-0.5" />
+                <span className="min-w-0 break-words">কর্মস্থল: {profileUser.work || 'উল্লেখ করা হয়নি'}</span>
               </div>
-              <div className="flex items-center gap-3">
-                <GraduationCap className="w-4 h-4 text-[#0866FF]" />
-                <span>শিক্ষা: {profileUser.education || 'উল্লেখ করা হয়নি'}</span>
+              <div className="flex items-start gap-3 min-w-0">
+                <GraduationCap className="w-4 h-4 text-[#0866FF] shrink-0 mt-0.5" />
+                <span className="min-w-0 break-words">শিক্ষা: {profileUser.education || 'উল্লেখ করা হয়নি'}</span>
               </div>
-              <div className="flex items-center gap-3">
-                <MapPin className="w-4 h-4 text-[#0866FF]" />
-                <span>বর্তমান শহর: {profileUser.currentCity || 'উল্লেখ করা হয়নি'}</span>
+              <div className="flex items-start gap-3 min-w-0">
+                <MapPin className="w-4 h-4 text-[#0866FF] shrink-0 mt-0.5" />
+                <span className="min-w-0 break-words">বর্তমান শহর: {profileUser.currentCity || 'উল্লেখ করা হয়নি'}</span>
               </div>
-              <div className="flex items-center gap-3">
-                <Heart className="w-4 h-4 text-[#0866FF]" />
-                <span>সম্পর্ক: {profileUser.relationshipStatus || 'উল্লেখ করা হয়নি'}</span>
+              <div className="flex items-start gap-3 min-w-0">
+                <Heart className="w-4 h-4 text-[#0866FF] shrink-0 mt-0.5" />
+                <span className="min-w-0 break-words">সম্পর্ক: {profileUser.relationshipStatus || 'উল্লেখ করা হয়নি'}</span>
               </div>
               <div className="text-xs text-slate-500 pt-2 border-t border-slate-100 dark:border-slate-800">
                 যোগদানের সময়: {formatRelativeTime(profileUser.createdAt)}
@@ -515,11 +604,11 @@ export function ProfileView({
                             href={normalizeUrl(v)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-[#0866FF]"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-[#0866FF] whitespace-nowrap shrink-0"
                           >
-                            <Link2 className="w-3.5 h-3.5" />
+                            <Link2 className="w-3.5 h-3.5 shrink-0" />
                             <span className="capitalize">{k}</span>
-                            <ExternalLink className="w-3 h-3" />
+                            <ExternalLink className="w-3 h-3 shrink-0" />
                           </a>
                         ) : null
                       )}
@@ -530,22 +619,22 @@ export function ProfileView({
           )}
 
           {tab === 'friends' && (
-            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4">
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 min-w-0">
               {profileFriends.length === 0 ? (
                 <p className="text-sm text-slate-500 text-center py-6">
                   {isMe ? 'কোনো বন্ধু নেই।' : 'বন্ধু তালিকা ব্যক্তিগত বা খালি।'}
                 </p>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-3 gap-3">
                   {profileFriends.map((fr) => (
                     <button
                       key={fr.uid}
                       type="button"
                       onClick={() => onOpenProfile(fr.uid)}
-                      className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-left cursor-pointer"
+                      className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-left cursor-pointer min-w-0 hover:bg-slate-50 dark:hover:bg-slate-800/60"
                     >
                       <UserAvatar src={fr.photoURL} name={fr.displayName} size={38} />
-                      <span className="text-xs font-bold truncate">{fr.displayName}</span>
+                      <span className="text-xs font-bold truncate min-w-0">{fr.displayName}</span>
                     </button>
                   ))}
                 </div>
@@ -554,7 +643,7 @@ export function ProfileView({
           )}
 
           {tab === 'photos' && (
-            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4">
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 min-w-0">
               {userPhotos.length === 0 ? (
                 <p className="text-sm text-slate-500 text-center py-6">কোনো ছবি পাওয়া যায়নি।</p>
               ) : (
@@ -562,10 +651,11 @@ export function ProfileView({
                   {userPhotos.map((p) => (
                     <img
                       key={p.id}
-                      src={p.mediaURL}
+                      src={p.mediaURL?.trim()}
                       alt="ছবি"
                       referrerPolicy="no-referrer"
-                      className="w-full h-40 object-cover rounded-xl"
+                      onError={() => setFailedPhotoIds((prev) => ({ ...prev, [p.id]: true }))}
+                      className="w-full h-36 sm:h-40 object-cover rounded-xl bg-slate-100 dark:bg-slate-800"
                     />
                   ))}
                 </div>

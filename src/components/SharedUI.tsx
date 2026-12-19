@@ -1,16 +1,124 @@
 import React, { Component, ReactNode, useEffect, useState } from 'react';
-import { Check, X, AlertCircle, CheckCircle2, Info } from 'lucide-react';
-import { getInitials } from '../utils';
+import {
+  Check,
+  X,
+  AlertCircle,
+  CheckCircle2,
+  Info,
+  ShieldCheck,
+  Crown,
+  Flame,
+} from 'lucide-react';
+import { getInitials, isUserRecentlyActive } from '../utils';
+import { UserProfile } from '../types';
 
 export function VerifiedBadge({ size = 15 }: { size?: number }) {
   return (
     <span
-      title="ভেরিফায়েড অ্যাকাউন্ট"
-      aria-label="ভেরিফায়েড"
+      title="Verified Account"
+      aria-label="Verified"
       className="inline-flex items-center justify-center rounded-full bg-[#0866FF] text-white shrink-0 align-middle"
       style={{ width: size, height: size }}
     >
       <Check size={Math.max(9, Math.round(size * 0.68))} strokeWidth={3} />
+    </span>
+  );
+}
+
+export function ModeratorBadge({ size = 15 }: { size?: number }) {
+  return (
+    <span
+      title="Moderator"
+      aria-label="Moderator"
+      className="inline-flex items-center justify-center rounded-full bg-indigo-600 text-white shrink-0 align-middle"
+      style={{ width: size, height: size }}
+    >
+      <ShieldCheck size={Math.max(9, Math.round(size * 0.68))} strokeWidth={2.6} />
+    </span>
+  );
+}
+
+export function AdminBadge({ size = 15 }: { size?: number }) {
+  return (
+    <span
+      title="Admin"
+      aria-label="Admin"
+      className="inline-flex items-center justify-center rounded-full bg-amber-500 text-white shrink-0 align-middle"
+      style={{ width: size, height: size }}
+    >
+      <Crown size={Math.max(9, Math.round(size * 0.65))} strokeWidth={2.6} />
+    </span>
+  );
+}
+
+export function PopularBadge({ size = 15 }: { size?: number }) {
+  return (
+    <span
+      title="Popular Person"
+      aria-label="Popular"
+      className="inline-flex items-center justify-center rounded-full bg-gradient-to-tr from-rose-500 to-orange-400 text-white shrink-0 align-middle"
+      style={{ width: size, height: size }}
+    >
+      <Flame size={Math.max(9, Math.round(size * 0.66))} strokeWidth={2.6} />
+    </span>
+  );
+}
+
+export function UserBadges({
+  user,
+  size = 14,
+  showLabels = false,
+}: {
+  user?: Partial<
+    Pick<
+      UserProfile,
+      'isVerified' | 'isModerator' | 'isAdmin' | 'isPopular' | 'role' | 'followersCount'
+    >
+  > | null;
+  size?: number;
+  showLabels?: boolean;
+}) {
+  if (!user) return null;
+  const isVerified = Boolean(user.isVerified);
+  const isAdmin = Boolean(user.isAdmin || user.role === 'admin');
+  const isMod = Boolean(user.isModerator || user.role === 'moderator');
+  const isPopular = Boolean(user.isPopular || (user.followersCount || 0) >= 1000);
+
+  if (!isVerified && !isAdmin && !isMod && !isPopular) return null;
+
+  if (showLabels) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1.5 align-middle">
+        {isVerified && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0866FF]/10 text-[#0866FF] text-[11px] font-semibold">
+            <VerifiedBadge size={12} /> Verified
+          </span>
+        )}
+        {isAdmin && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-semibold">
+            <AdminBadge size={12} /> Admin
+          </span>
+        )}
+        {isMod && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold">
+            <ModeratorBadge size={12} /> Moderator
+          </span>
+        )}
+        {isPopular && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[11px] font-semibold">
+            <PopularBadge size={12} /> Popular
+          </span>
+        )}
+      </span>
+    );
+  }
+
+  return (
+    <span className="inline-flex items-center gap-0.5 align-middle shrink-0">
+      {isVerified && <VerifiedBadge size={size} />}
+      {isAdmin && <AdminBadge size={size} />}
+      {isMod && <ModeratorBadge size={size} />}
+      {isPopular && <PopularBadge size={size} />}
     </span>
   );
 }
@@ -20,12 +128,16 @@ export function UserAvatar({
   name,
   size = 40,
   isOnline,
+  lastSeen,
+  responsive = false,
   className = '',
 }: {
   src?: string;
   name?: string;
   size?: number;
   isOnline?: boolean;
+  lastSeen?: unknown;
+  responsive?: boolean;
   className?: string;
 }) {
   const [failed, setFailed] = useState(false);
@@ -34,26 +146,39 @@ export function UserAvatar({
     setFailed(false);
   }, [src]);
 
+  const showGreenDot =
+    lastSeen !== undefined ? isUserRecentlyActive({ isOnline, lastSeen }) : Boolean(isOnline);
+
   return (
     <div
-      className={`relative inline-flex shrink-0 items-center justify-center rounded-full bg-[#0866FF]/10 text-[#0866FF] font-semibold overflow-hidden select-none ${className}`}
-      style={{ width: size, height: size, fontSize: Math.max(11, Math.round(size * 0.36)) }}
+      className={`relative inline-flex shrink-0 items-center justify-center rounded-full bg-[#0866FF]/10 text-[#0866FF] font-semibold select-none ${className}`}
+      style={
+        responsive
+          ? { fontSize: Math.max(11, Math.round(size * 0.36)) }
+          : { width: size, height: size, fontSize: Math.max(11, Math.round(size * 0.36)) }
+      }
     >
-      {src && !failed ? (
-        <img
-          src={src}
-          alt={name || 'ব্যবহারকারী'}
-          referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
-          className="h-full w-full object-cover"
-        />
-      ) : (
-        <span>{getInitials(name)}</span>
-      )}
-      {isOnline && (
+      <div className="h-full w-full rounded-full overflow-hidden flex items-center justify-center">
+        {src && !failed ? (
+          <img
+            src={src}
+            alt={name || 'User'}
+            referrerPolicy="no-referrer"
+            onError={() => setFailed(true)}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <span>{getInitials(name)}</span>
+        )}
+      </div>
+      {showGreenDot && (
         <span
+          title="Active now"
           className="absolute bottom-0 right-0 block rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
-          style={{ width: Math.max(8, Math.round(size * 0.24)), height: Math.max(8, Math.round(size * 0.24)) }}
+          style={{
+            width: Math.max(8, Math.round(size * 0.24)),
+            height: Math.max(8, Math.round(size * 0.24)),
+          }}
         />
       )}
     </div>
@@ -99,7 +224,7 @@ export function ToastContainer({
             type="button"
             onClick={() => onDismiss(toast.id)}
             className="p-0.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
-            aria-label="বন্ধ করুন"
+            aria-label="Close"
           >
             <X className="w-4 h-4" />
           </button>
@@ -138,8 +263,8 @@ export function Modal({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
-            aria-label="বন্ধ করুন"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+            aria-label="Close"
           >
             <X className="w-5 h-5" />
           </button>
@@ -185,7 +310,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBound
   state: ErrorBoundaryState = { hasError: false, message: '' };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, message: error?.message || 'অ্যাপ্লিকেশন লোড করতে সমস্যা হয়েছে।' };
+    return { hasError: true, message: error?.message || 'Unable to load the application.' };
   }
 
   render() {
@@ -195,7 +320,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBound
           <div className="max-w-md w-full rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 text-center shadow-sm">
             <AlertCircle className="w-10 h-10 text-rose-500 mx-auto mb-3" />
             <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-2">
-              দুঃখিত, একটি সমস্যা হয়েছে
+              Something went wrong
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 break-words mb-4">
               {this.state.message}
@@ -203,9 +328,9 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBound
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-5 py-2.5 rounded-full bg-[#0866FF] text-white text-sm font-semibold hover:bg-[#0756D6] transition-colors"
+              className="px-5 py-2.5 rounded-full bg-[#0866FF] text-white text-sm font-semibold hover:bg-[#0756D6] transition-colors cursor-pointer"
             >
-              পেজ রিলোড করুন
+              Reload Page
             </button>
           </div>
         </div>

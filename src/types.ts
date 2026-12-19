@@ -59,11 +59,14 @@ export interface LinkedAccounts {
   website?: string;
 }
 
+export type UserRole = 'user' | 'moderator' | 'admin';
+
 export interface UserProfile {
   uid: string;
   displayName: string;
   nameLower: string;
   username?: string;
+  emailNote?: string;
   photoURL?: string;
   coverURL?: string;
   bio?: string;
@@ -72,14 +75,20 @@ export interface UserProfile {
   currentCity?: string;
   relationshipStatus?: string;
   linkedAccounts?: LinkedAccounts;
+  role?: UserRole;
   isVerified?: boolean;
+  isModerator?: boolean;
+  isAdmin?: boolean;
+  isPopular?: boolean;
   isBanned?: boolean;
   isProfileLocked?: boolean;
   monetizationStatus?: 'none' | 'pending' | 'approved' | 'rejected';
   totalViews?: number;
   followersCount?: number;
+  followingCount?: number;
   friendsCount?: number;
   isOnline?: boolean;
+  lastSeen?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -90,6 +99,7 @@ export interface UserPrivateInfo {
   phone?: string;
   birthday?: string;
   walletBalance?: number;
+  earningsBalance?: number;
   settings?: UserSettings;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -297,7 +307,29 @@ export interface MarketplaceItem {
   updatedAt?: unknown;
 }
 
-export type PaymentMethodType = 'bkash' | 'nagad' | 'rocket' | 'upay' | 'card_bank_ssl';
+export type PaymentMethodType =
+  | 'bkash'
+  | 'nagad'
+  | 'rocket'
+  | 'upay'
+  | 'card'
+  | 'bank'
+  | 'sslcommerz'
+  | 'card_bank_ssl';
+
+export interface FundRequest {
+  id: string;
+  userId: string;
+  userName: string;
+  amount: number;
+  paymentMethod: PaymentMethodType;
+  senderNumber: string;
+  trxId: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
 
 export interface AdCampaign {
   id: string;
@@ -514,6 +546,7 @@ export interface AdminRevenueEntry {
   totalAmount: number;
   creatorShare: number;
   platformShare: number;
+  reason?: string;
   createdAt?: unknown;
 }
 

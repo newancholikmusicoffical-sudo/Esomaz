@@ -70,69 +70,130 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'displayName', 'nameLower', 'username', 'photoURL', 'coverURL',
           'bio', 'work', 'education', 'currentCity', 'relationshipStatus',
-          'linkedAccounts', 'isVerified', 'isBanned', 'isProfileLocked',
-          'monetizationStatus', 'totalViews', 'followersCount', 'friendsCount',
-          'isOnline', 'createdAt', 'updatedAt'
+          'linkedAccounts', 'emailNote', 'role', 'isVerified', 'isModerator',
+          'isAdmin', 'isPopular', 'isBanned', 'isProfileLocked',
+          'monetizationStatus', 'totalViews', 'followersCount', 'followingCount',
+          'friendsCount', 'isOnline', 'lastSeen', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && isNonEmptyStr(data.displayName, 100)
         && isOptStr(data.nameLower, 100)
-        && (!('username' in data) || isOptStr(data.username, 60))
-        && (!('photoURL' in data) || isOptStr(data.photoURL, 150000))
-        && (!('coverURL' in data) || isOptStr(data.coverURL, 250000))
-        && (!('bio' in data) || isOptStr(data.bio, 500))
-        && (!('work' in data) || isOptStr(data.work, 120))
-        && (!('education' in data) || isOptStr(data.education, 120))
-        && (!('currentCity' in data) || isOptStr(data.currentCity, 100))
-        && (!('relationshipStatus' in data) || isOptStr(data.relationshipStatus, 60))
-        && (!('linkedAccounts' in data) || data.linkedAccounts is map)
+        && (!('username' in data) || data.username == null || isOptStr(data.username, 60))
+        && (!('photoURL' in data) || data.photoURL == null || isOptStr(data.photoURL, 350000))
+        && (!('coverURL' in data) || data.coverURL == null || isOptStr(data.coverURL, 500000))
+        && (!('bio' in data) || data.bio == null || isOptStr(data.bio, 500))
+        && (!('work' in data) || data.work == null || isOptStr(data.work, 120))
+        && (!('education' in data) || data.education == null || isOptStr(data.education, 120))
+        && (!('currentCity' in data) || data.currentCity == null || isOptStr(data.currentCity, 100))
+        && (!('relationshipStatus' in data) || data.relationshipStatus == null || isOptStr(data.relationshipStatus, 60))
+        && (!('linkedAccounts' in data) || data.linkedAccounts == null || data.linkedAccounts is map)
+        && (!('emailNote' in data) || data.emailNote == null || isOptStr(data.emailNote, 150))
+        && (!('role' in data) || data.role in ['user', 'moderator', 'admin'])
         && (!('isVerified' in data) || data.isVerified is bool)
+        && (!('isModerator' in data) || data.isModerator is bool)
+        && (!('isAdmin' in data) || data.isAdmin is bool)
+        && (!('isPopular' in data) || data.isPopular is bool)
         && (!('isBanned' in data) || data.isBanned is bool)
         && (!('isProfileLocked' in data) || data.isProfileLocked is bool)
         && (!('monetizationStatus' in data) || data.monetizationStatus in ['none', 'pending', 'approved', 'rejected'])
         && (!('totalViews' in data) || isNonNegNum(data.totalViews))
         && (!('followersCount' in data) || isNonNegNum(data.followersCount))
+        && (!('followingCount' in data) || isNonNegNum(data.followingCount))
         && (!('friendsCount' in data) || isNonNegNum(data.friendsCount))
         && (!('isOnline' in data) || data.isOnline is bool)
+        && (!('lastSeen' in data) || data.lastSeen == null || data.lastSeen is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    function isValidUserUpdateFields(changed, data) {
+      return (!changed.hasAny(['displayName']) || isNonEmptyStr(data.displayName, 100))
+        && (!changed.hasAny(['nameLower']) || isOptStr(data.nameLower, 100))
+        && (!changed.hasAny(['username']) || data.username == null || isOptStr(data.username, 60))
+        && (!changed.hasAny(['photoURL']) || data.photoURL == null || isOptStr(data.photoURL, 350000))
+        && (!changed.hasAny(['coverURL']) || data.coverURL == null || isOptStr(data.coverURL, 500000))
+        && (!changed.hasAny(['bio']) || data.bio == null || isOptStr(data.bio, 500))
+        && (!changed.hasAny(['work']) || data.work == null || isOptStr(data.work, 120))
+        && (!changed.hasAny(['education']) || data.education == null || isOptStr(data.education, 120))
+        && (!changed.hasAny(['currentCity']) || data.currentCity == null || isOptStr(data.currentCity, 100))
+        && (!changed.hasAny(['relationshipStatus']) || data.relationshipStatus == null || isOptStr(data.relationshipStatus, 60))
+        && (!changed.hasAny(['linkedAccounts']) || data.linkedAccounts == null || data.linkedAccounts is map)
+        && (!changed.hasAny(['emailNote']) || data.emailNote == null || isOptStr(data.emailNote, 150))
+        && (!changed.hasAny(['role']) || data.role in ['user', 'moderator', 'admin'])
+        && (!changed.hasAny(['isVerified']) || data.isVerified is bool)
+        && (!changed.hasAny(['isModerator']) || data.isModerator is bool)
+        && (!changed.hasAny(['isAdmin']) || data.isAdmin is bool)
+        && (!changed.hasAny(['isPopular']) || data.isPopular is bool)
+        && (!changed.hasAny(['isBanned']) || data.isBanned is bool)
+        && (!changed.hasAny(['isProfileLocked']) || data.isProfileLocked is bool)
+        && (!changed.hasAny(['monetizationStatus']) || data.monetizationStatus in ['none', 'pending', 'approved', 'rejected'])
+        && (!changed.hasAny(['totalViews']) || isNonNegNum(data.totalViews))
+        && (!changed.hasAny(['followersCount']) || isNonNegNum(data.followersCount))
+        && (!changed.hasAny(['followingCount']) || isNonNegNum(data.followingCount))
+        && (!changed.hasAny(['friendsCount']) || isNonNegNum(data.friendsCount))
+        && (!changed.hasAny(['isOnline']) || data.isOnline is bool)
+        && (!changed.hasAny(['lastSeen']) || data.lastSeen == null || data.lastSeen is timestamp);
+    }
+
     function isValidUserPrivate(data) {
       return data.keys().hasAll(['uid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'phone', 'birthday', 'walletBalance', 'settings', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'phone', 'birthday', 'walletBalance',
+          'earningsBalance', 'settings', 'createdAt', 'updatedAt'
+        ])
         && isValidId(data.uid)
-        && (!('email' in data) || isOptStr(data.email, 150))
-        && (!('phone' in data) || isOptStr(data.phone, 30))
-        && (!('birthday' in data) || isOptStr(data.birthday, 30))
+        && (!('email' in data) || data.email == null || isOptStr(data.email, 150))
+        && (!('phone' in data) || data.phone == null || isOptStr(data.phone, 30))
+        && (!('birthday' in data) || data.birthday == null || isOptStr(data.birthday, 30))
         && (!('walletBalance' in data) || isNonNegNum(data.walletBalance))
-        && (!('settings' in data) || data.settings is map)
+        && (!('earningsBalance' in data) || isNonNegNum(data.earningsBalance))
+        && (!('settings' in data) || data.settings == null || data.settings is map)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateUpdate(changed, data) {
+      return (!changed.hasAny(['email']) || data.email == null || isOptStr(data.email, 150))
+        && (!changed.hasAny(['phone']) || data.phone == null || isOptStr(data.phone, 30))
+        && (!changed.hasAny(['birthday']) || data.birthday == null || isOptStr(data.birthday, 30))
+        && (!changed.hasAny(['walletBalance']) || isNonNegNum(data.walletBalance))
+        && (!changed.hasAny(['earningsBalance']) || isNonNegNum(data.earningsBalance))
+        && (!changed.hasAny(['settings']) || data.settings == null || data.settings is map);
     }
 
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn();
-      allow create: if isSignedIn() && isValidId(userId) && isOwner(userId)
+      allow create: if isSignedIn() && isValidId(userId)
         && isValidUserProfile(incoming())
-        && incoming().uid == request.auth.uid
-        && (!('isVerified' in incoming()) || incoming().isVerified == false)
-        && (!('isBanned' in incoming()) || incoming().isBanned == false)
-        && (!('monetizationStatus' in incoming()) || incoming().monetizationStatus == 'none')
+        && incoming().uid == userId
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isSignedIn() && isValidId(userId)
-        && isValidUserProfile(incoming())
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && (!('role' in incoming()) || incoming().role == 'user')
+            && (!('isVerified' in incoming()) || incoming().isVerified == false)
+            && (!('isModerator' in incoming()) || incoming().isModerator == false)
+            && (!('isAdmin' in incoming()) || incoming().isAdmin == false)
+            && (!('isPopular' in incoming()) || incoming().isPopular == false)
+            && (!('isBanned' in incoming()) || incoming().isBanned == false)
+            && (!('monetizationStatus' in incoming()) || incoming().monetizationStatus == 'none')
+          )
+        );
+      allow update: if isSignedIn() && isValidId(userId)
+        && (!('uid' in existing()) || incoming().uid == existing().uid)
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && incoming().updatedAt == request.time
+        && isValidUserUpdateFields(incoming().diff(existing()).affectedKeys(), incoming())
         && (
           isAdmin()
           || (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'nameLower', 'username', 'photoURL', 'coverURL',
             'bio', 'work', 'education', 'currentCity', 'relationshipStatus',
-            'linkedAccounts', 'isProfileLocked', 'isOnline', 'updatedAt'
+            'linkedAccounts', 'isProfileLocked', 'isOnline', 'lastSeen',
+            'followingCount', 'updatedAt'
           ]))
           || (incoming().diff(existing()).affectedKeys().hasOnly([
             'followersCount', 'friendsCount', 'totalViews', 'updatedAt'
@@ -143,17 +204,24 @@ service cloud.firestore {
       match /private/{docId} {
         allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
-        allow create: if isSignedIn() && isValidId(userId) && isValidId(docId) && isOwner(userId)
+        allow create: if isSignedIn() && isValidId(userId) && isValidId(docId)
           && isValidUserPrivate(incoming())
           && incoming().uid == userId
-          && (!('walletBalance' in incoming()) || incoming().walletBalance == 0)
           && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
-        allow update: if isSignedIn() && isValidId(userId) && isValidId(docId)
-          && isValidUserPrivate(incoming())
-          && incoming().uid == existing().uid
-          && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              isOwner(userId)
+              && (!('walletBalance' in incoming()) || incoming().walletBalance == 0)
+              && (!('earningsBalance' in incoming()) || incoming().earningsBalance == 0)
+            )
+          );
+        allow update: if isSignedIn() && isValidId(userId) && isValidId(docId)
+          && (!('uid' in existing()) || incoming().uid == existing().uid)
+          && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+          && incoming().updatedAt == request.time
+          && isValidUserPrivateUpdate(incoming().diff(existing()).affectedKeys(), incoming())
           && (
             isAdmin()
             || (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -747,7 +815,7 @@ service cloud.firestore {
         && (!('packageName' in data) || isOptStr(data.packageName, 100))
         && isNonNegNum(data.budget)
         && isNonNegNum(data.durationDays)
-        && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'card_bank_ssl']
+        && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'card', 'bank', 'sslcommerz', 'card_bank_ssl']
         && data.status in ['pending', 'approved', 'rejected']
         && (!('impressions' in data) || isNonNegNum(data.impressions))
         && (!('clicks' in data) || isNonNegNum(data.clicks))
@@ -782,7 +850,7 @@ service cloud.firestore {
         && isValidId(data.adId)
         && isValidId(data.advertiserId)
         && (!('advertiserName' in data) || isOptStr(data.advertiserName, 100))
-        && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'card_bank_ssl']
+        && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'card', 'bank', 'sslcommerz', 'card_bank_ssl']
         && isNonEmptyStr(data.senderNumber, 60)
         && isNonEmptyStr(data.trxId, 80)
         && isNonNegNum(data.amount)
@@ -949,13 +1017,14 @@ service cloud.firestore {
 
     function isValidAdminRevenue(data) {
       return data.keys().hasAll(['sourceType', 'totalAmount', 'creatorShare', 'platformShare', 'createdAt'])
-        && data.keys().hasOnly(['sourceType', 'creatorId', 'postId', 'totalAmount', 'creatorShare', 'platformShare', 'createdAt'])
+        && data.keys().hasOnly(['sourceType', 'creatorId', 'postId', 'totalAmount', 'creatorShare', 'platformShare', 'reason', 'createdAt'])
         && data.sourceType in ['ad_impression', 'ad_campaign', 'monetization_split']
         && (!('creatorId' in data) || isOptStr(data.creatorId, 128))
         && (!('postId' in data) || isOptStr(data.postId, 128))
         && isNonNegNum(data.totalAmount)
         && isNonNegNum(data.creatorShare)
         && isNonNegNum(data.platformShare)
+        && (!('reason' in data) || isOptStr(data.reason, 300))
         && data.createdAt is timestamp;
     }
 
@@ -1087,6 +1156,41 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
       allow delete: if isSignedIn() && isValidId(inviteId) && (existing().senderId == request.auth.uid || existing().receiverId == request.auth.uid || isAdmin());
+    }
+
+    // =========================================================
+    // AD WALLET FUND TOP-UP REQUESTS
+    // =========================================================
+    function isValidFundRequest(data) {
+      return data.keys().hasAll(['userId', 'userName', 'amount', 'paymentMethod', 'senderNumber', 'trxId', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'userName', 'amount', 'paymentMethod', 'senderNumber', 'trxId', 'status', 'adminNote', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && isNonEmptyStr(data.userName, 100)
+        && isNonNegNum(data.amount) && data.amount > 0
+        && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'card', 'bank', 'sslcommerz', 'card_bank_ssl']
+        && isNonEmptyStr(data.senderNumber, 80)
+        && isNonEmptyStr(data.trxId, 80)
+        && data.status in ['pending', 'approved', 'rejected']
+        && (!('adminNote' in data) || isOptStr(data.adminNote, 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /fundRequests/{reqId} {
+      allow get: if isSignedIn() && isValidId(reqId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isValidId(reqId)
+        && isValidFundRequest(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(reqId)
+        && isValidFundRequest(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(reqId);
     }
   }
 }

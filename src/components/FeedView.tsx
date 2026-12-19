@@ -50,7 +50,7 @@ import { hasAnyActiveAdSource } from '../adUtils';
 import { detectLinkType, formatRelativeTime, toMillis } from '../utils';
 import { PostCard } from './PostCard';
 import { FeedSkeleton, Modal, UserAvatar, VerifiedBadge } from './SharedUI';
-import { SponsoredAdSlot } from './SponsoredAdSlot';
+import { LazyInFeedAd } from './SponsoredAdSlot';
 
 const FEELINGS = [
   '😊 খুশি',
@@ -80,6 +80,7 @@ export function FeedView({
   adNetworksConfig,
   adRevenueConfig,
   friendIds,
+  followingIds,
   blockedIds,
   savedIds,
   isAdmin,
@@ -89,6 +90,7 @@ export function FeedView({
   onOpenProfile,
   onOpenShorts,
   onToggleSave,
+  onToggleFollowUser,
   onBlockUser,
   onToast,
 }: {
@@ -101,6 +103,7 @@ export function FeedView({
   adNetworksConfig?: AdNetworksConfig | null;
   adRevenueConfig?: AdRevenueConfig | null;
   friendIds: Set<string>;
+  followingIds?: Set<string>;
   blockedIds: Set<string>;
   savedIds: Set<string>;
   isAdmin: boolean;
@@ -110,6 +113,7 @@ export function FeedView({
   onOpenProfile: (uid: string) => void;
   onOpenShorts: () => void;
   onToggleSave: (post: PostItem) => void;
+  onToggleFollowUser?: (targetUid: string, targetName: string) => void;
   onBlockUser: (uid: string, name: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
@@ -958,24 +962,27 @@ export function FeedView({
         </div>
       )}
 
-      {/* Posts + Approved Sponsored Ads Feed */}
+      {/* Posts + Throttled Lazy-Loaded In-Feed Ads (every 5 posts for monetized creators) */}
       {loading ? (
         <FeedSkeleton />
       ) : visiblePosts.length === 0 ? (
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-10 text-center">
           <Smile className="w-10 h-10 text-[#0866FF] mx-auto mb-3 opacity-80" />
           <h3 className="text-base font-bold text-slate-900 dark:text-white mb-1">
-            ফিডে এখনো কোনো পোস্ট নেই
+            No posts in the feed yet
           </h3>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            উপরের বক্স থেকে আপনার প্রথম পোস্ট শেয়ার করে Esomaz যাত্রা শুরু করুন!
+            Share your first post from the box above to get started on Esomaz!
           </p>
         </div>
       ) : (
         <div className="space-y-4">
           {visiblePosts.map((post, idx) => {
-            const showAdSlot = hasSponsoredSlots && idx > 0 && idx % 4 === 0;
-            const slotIdx = Math.max(0, Math.floor(idx / 4) - 1);
+            const authorUser = allUsers.find((u) => u.uid === post.authorId);
+            const isAuthorMonetized = authorUser?.monetizationStatus === 'approved';
+            const showAdSlot =
+              hasSponsoredSlots && isAuthorMonetized && (idx + 1) % 5 === 0;
+            const slotIdx = Math.max(0, Math.floor((idx + 1) / 5) - 1);
 
             return (
               <React.Fragment key={post.id}>
@@ -990,15 +997,16 @@ export function FeedView({
                   adNetworksConfig={adNetworksConfig}
                   adRevenueConfig={adRevenueConfig}
                   isSaved={savedIds.has(post.id)}
+                  isFollowing={followingIds?.has(post.authorId) || false}
                   onOpenProfile={onOpenProfile}
                   onToggleSave={onToggleSave}
+                  onToggleFollowUser={onToggleFollowUser}
                   onBlockUser={onBlockUser}
                   onToast={onToast}
                 />
 
                 {showAdSlot && (
-                  <SponsoredAdSlot
-                    variant="infeed"
+                  <LazyInFeedAd
                     approvedAds={approvedAds}
                     adNetworksConfig={adNetworksConfig}
                     slotIndex={slotIdx}

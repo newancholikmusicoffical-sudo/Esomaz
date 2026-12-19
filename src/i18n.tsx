@@ -2,8 +2,8 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { LanguageCode } from './types';
 
 export const LANGUAGE_OPTIONS: { code: LanguageCode; label: string; native: string }[] = [
-  { code: 'bn', label: 'Bengali', native: 'বাংলা' },
   { code: 'en', label: 'English', native: 'English' },
+  { code: 'bn', label: 'Bengali', native: 'বাংলা' },
   { code: 'hi', label: 'Hindi', native: 'हिन्दी' },
   { code: 'ur', label: 'Urdu', native: 'اردو' },
   { code: 'ar', label: 'Arabic', native: 'العربية' },
@@ -281,7 +281,7 @@ interface LanguageContextValue {
 }
 
 const LanguageContext = createContext<LanguageContextValue>({
-  lang: 'bn',
+  lang: 'en',
   setLang: () => undefined,
   t: (k) => k,
 });
@@ -297,7 +297,7 @@ export function LanguageProvider({
     const saved = (localStorage.getItem('esomaz_lang') ||
       localStorage.getItem('bondhumela_lang')) as LanguageCode | null;
     if (saved && DICTIONARY[saved]) return saved;
-    return initialLang || 'bn';
+    return initialLang || 'en';
   });
 
   useEffect(() => {
@@ -316,7 +316,7 @@ export function LanguageProvider({
     localStorage.setItem('esomaz_lang', code);
   };
 
-  const t = (key: string) => DICTIONARY[lang]?.[key] || DICTIONARY.bn[key] || key;
+  const t = (key: string) => DICTIONARY[lang]?.[key] || DICTIONARY.en[key] || key;
 
   return (
     <LanguageContext.Provider value={{ lang, setLang, t }}>
@@ -333,9 +333,9 @@ export function translateKey(key: string): string {
   try {
     const saved = (localStorage.getItem('esomaz_lang') ||
       localStorage.getItem('bondhumela_lang') ||
-      'bn') as LanguageCode;
-    return DICTIONARY[saved]?.[key] || DICTIONARY.bn[key] || DICTIONARY.en[key] || key;
+      'en') as LanguageCode;
+    return DICTIONARY[saved]?.[key] || DICTIONARY.en[key] || DICTIONARY.bn[key] || key;
   } catch {
-    return DICTIONARY.bn[key] || DICTIONARY.en[key] || key;
+    return DICTIONARY.en[key] || DICTIONARY.bn[key] || key;
   }
 }

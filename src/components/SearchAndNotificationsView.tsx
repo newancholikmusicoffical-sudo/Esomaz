@@ -8,12 +8,12 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { Bell, CheckCheck, MessageCircle, Search, Users } from 'lucide-react';
+import { Bell, CheckCheck, MessageCircle, Search, UserCheck, UserPlus, Users } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { GroupItem, NotificationItem, PageItem, PostItem, UserProfile } from '../types';
-import { formatRelativeTime, sortByNewest } from '../utils';
+import { formatLastSeen, formatRelativeTime, sortByNewest } from '../utils';
 import { PostCard } from './PostCard';
-import { UserAvatar, VerifiedBadge } from './SharedUI';
+import { UserAvatar, UserBadges, VerifiedBadge } from './SharedUI';
 
 export function SearchView({
   queryText,
@@ -23,9 +23,11 @@ export function SearchView({
   posts,
   pages,
   groups,
+  followingIds,
   isAdmin,
   onOpenProfile,
   onStartChat,
+  onToggleFollowUser,
   onOpenPage,
   onOpenGroup,
   onToast,
@@ -37,9 +39,11 @@ export function SearchView({
   posts: PostItem[];
   pages: PageItem[];
   groups: GroupItem[];
+  followingIds?: Set<string>;
   isAdmin: boolean;
   onOpenProfile: (uid: string) => void;
   onStartChat: (user: UserProfile) => void;
+  onToggleFollowUser?: (targetUid: string, targetName: string) => void;
   onOpenPage: (pageId: string) => void;
   onOpenGroup: (groupId: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
@@ -100,7 +104,7 @@ export function SearchView({
             type="search"
             value={queryText}
             onChange={(e) => onQueryChange(e.target.value)}
-            placeholder="মানুষ, পোস্ট, পেজ বা গ্রুপ খুঁজুন (বাংলা বা English)..."
+            placeholder="Search people, posts, pages, or groups..."
             className="w-full h-11 pl-10 pr-4 rounded-full bg-slate-100 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866FF]/20"
           />
         </div>
@@ -110,13 +114,13 @@ export function SearchView({
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-10 text-center">
           <Search className="w-10 h-10 text-[#0866FF] mx-auto mb-3 opacity-80" />
           <p className="text-sm text-slate-500">
-            কোনো ব্যবহারকারীর নাম, ইউজারনেম বা পোস্টের শব্দ লিখে খুঁজুন।
+            Search by name, username, city, or keywords in posts.
           </p>
         </div>
       ) : totalMatches === 0 ? (
         <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-10 text-center">
           <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-            "{queryText}" এর জন্য কোনো ফলাফল পাওয়া যায়নি।
+            No results found for "{queryText}".
           </p>
         </div>
       ) : (
@@ -125,48 +129,74 @@ export function SearchView({
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Users className="w-4 h-4 text-[#0866FF]" />
-                <span>মানুষ ({matchedUsers.length})</span>
+                <span>People ({matchedUsers.length})</span>
               </h3>
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {matchedUsers.map((u) => (
-                  <div key={u.uid} className="flex items-center justify-between py-2.5 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => onOpenProfile(u.uid)}
-                      className="flex items-center gap-3 min-w-0 text-left cursor-pointer"
-                    >
-                      <UserAvatar src={u.photoURL} name={u.displayName} size={42} isOnline={u.isOnline} />
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold truncate flex items-center gap-1">
-                          {u.displayName}
-                          {u.isVerified && <VerifiedBadge size={13} />}
+                {matchedUsers.map((u) => {
+                  const following = followingIds?.has(u.uid) || false;
+                  return (
+                    <div key={u.uid} className="flex flex-wrap items-center justify-between py-2.5 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => onOpenProfile(u.uid)}
+                        className="flex items-center gap-3 min-w-0 text-left cursor-pointer"
+                      >
+                        <UserAvatar
+                          src={u.photoURL}
+                          name={u.displayName}
+                          size={42}
+                          isOnline={u.isOnline}
+                          lastSeen={u.lastSeen}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold truncate flex items-center gap-1">
+                            <span className="truncate">{u.displayName}</span>
+                            <UserBadges user={u} size={13} />
+                          </div>
+                          <div className="text-xs text-slate-500 truncate">
+                            @{u.username || 'user'} · {formatLastSeen(u.lastSeen, u.isOnline, 'en')}
+                            {u.currentCity ? ` · ${u.currentCity}` : ''}
+                          </div>
                         </div>
-                        <div className="text-xs text-slate-500 truncate">
-                          @{u.username || 'user'} {u.currentCity ? `· ${u.currentCity}` : ''}
+                      </button>
+                      {u.uid !== currentUser.uid && (
+                        <div className="flex items-center gap-2 shrink-0">
+                          {onToggleFollowUser && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleFollowUser(u.uid, u.displayName)}
+                              className={`px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1 cursor-pointer ${
+                                following
+                                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                                  : 'bg-[#0866FF] text-white hover:bg-[#0756D6]'
+                              }`}
+                            >
+                              {following ? (
+                                <>
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                  <span>Following</span>
+                                </>
+                              ) : (
+                                <>
+                                  <UserPlus className="w-3.5 h-3.5" />
+                                  <span>Follow</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onStartChat(u)}
+                            className="px-3 py-1.5 rounded-full bg-[#0866FF]/10 text-[#0866FF] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            <span>Chat</span>
+                          </button>
                         </div>
-                      </div>
-                    </button>
-                    {u.uid !== currentUser.uid && (
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onStartChat(u)}
-                          className="px-3 py-1.5 rounded-full bg-[#0866FF]/10 text-[#0866FF] text-xs font-semibold flex items-center gap-1 cursor-pointer"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          <span>চ্যাট</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onOpenProfile(u.uid)}
-                          className="px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-xs font-semibold cursor-pointer"
-                        >
-                          প্রোফাইল
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
