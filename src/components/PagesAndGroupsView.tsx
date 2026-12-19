@@ -27,7 +27,7 @@ import {
 import { db, deleteMediaBatch, uploadMediaFile, validateMediaFile } from '../firebase';
 import { GroupItem, PageItem, PostItem, UserProfile } from '../types';
 import { PostCard } from './PostCard';
-import { Modal, UserAvatar, VerifiedBadge } from './SharedUI';
+import { CategoryVerifiedBadge, Modal, UserAvatar } from './SharedUI';
 
 export function PagesAndGroupsView({
   mode,
@@ -406,7 +406,9 @@ export function PagesAndGroupsView({
                 <div className="pb-1">
                   <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                     <span>{activeEntity.name}</span>
-                    {selectedPage?.isVerified && <VerifiedBadge size={16} />}
+                    {selectedPage?.isVerified && (
+                      <CategoryVerifiedBadge badgeType={selectedPage.badgeType || 'blue'} size={17} />
+                    )}
                   </h1>
                   <div className="text-xs text-slate-500">
                     {activeEntity.category} ·{' '}
@@ -765,7 +767,12 @@ export function PagesAndGroupsView({
                     <div className="pt-5 min-w-0">
                       <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate flex items-center gap-1">
                         <span>{item.name}</span>
-                        {'isVerified' in item && item.isVerified && <VerifiedBadge size={13} />}
+                        {'isVerified' in item && item.isVerified && (
+                          <CategoryVerifiedBadge
+                            badgeType={('badgeType' in item ? item.badgeType : undefined) || 'blue'}
+                            size={14}
+                          />
+                        )}
                       </h3>
                       <div className="text-xs text-slate-500 truncate">
                         {item.category} ·{' '}

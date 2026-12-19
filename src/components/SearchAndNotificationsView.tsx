@@ -13,7 +13,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import { GroupItem, NotificationItem, PageItem, PostItem, UserProfile } from '../types';
 import { formatLastSeen, formatRelativeTime, sortByNewest } from '../utils';
 import { PostCard } from './PostCard';
-import { UserAvatar, UserBadges, VerifiedBadge } from './SharedUI';
+import { CategoryVerifiedBadge, UserAvatar, UserBadges } from './SharedUI';
 
 export function SearchView({
   queryText,
@@ -214,7 +214,7 @@ export function SearchView({
                   <div>
                     <div className="text-sm font-bold flex items-center gap-1">
                       {p.name}
-                      {p.isVerified && <VerifiedBadge size={12} />}
+                      {p.isVerified && <CategoryVerifiedBadge badgeType={p.badgeType || 'blue'} size={13} />}
                     </div>
                     <div className="text-xs text-slate-500">পেজ · {p.category}</div>
                   </div>

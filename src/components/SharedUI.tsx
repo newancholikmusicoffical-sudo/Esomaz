@@ -10,19 +10,177 @@ import {
   Flame,
 } from 'lucide-react';
 import { getInitials, isUserRecentlyActive } from '../utils';
-import { UserProfile } from '../types';
+import {
+  ALL_BADGE_LABELS,
+  getBadgePillClass,
+  resolveVerifiedBadgeType,
+} from '../badges';
+import { UserProfile, VerifiedBadgeType } from '../types';
 
 export function VerifiedBadge({ size = 15 }: { size?: number }) {
   return (
     <span
       title="Verified Account"
       aria-label="Verified"
-      className="inline-flex items-center justify-center rounded-full bg-[#0866FF] text-white shrink-0 align-middle"
+      className="inline-flex items-center justify-center rounded-full bg-[#0866FF] text-white shrink-0 align-middle shadow-2xs"
       style={{ width: size, height: size }}
     >
       <Check size={Math.max(9, Math.round(size * 0.68))} strokeWidth={3} />
     </span>
   );
+}
+
+/**
+ * Long-form Video Creator Badge — Violet-Indigo rounded shield with cinema play emblem
+ */
+export function CreatorBadge({ size = 16 }: { size?: number }) {
+  const gradId = React.useId();
+  return (
+    <span
+      title="Verified Video Creator"
+      aria-label="Creator Badge"
+      className="inline-flex items-center justify-center shrink-0 align-middle drop-shadow-2xs"
+      style={{ width: size, height: size }}
+    >
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        role="img"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={gradId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#8B5CF6" />
+            <stop offset="55%" stopColor="#6366F1" />
+            <stop offset="100%" stopColor="#4338CA" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M12 1.8L14.95 3.6L18.4 3.6L19.6 6.85L22.2 9.1L21.55 12.5L22.2 15.9L19.6 18.15L18.4 21.4L14.95 21.4L12 23.2L9.05 21.4L5.6 21.4L4.4 18.15L1.8 15.9L2.45 12.5L1.8 9.1L4.4 6.85L5.6 3.6L9.05 3.6L12 1.8Z"
+          fill={`url(#${gradId})`}
+        />
+        <rect x="6.6" y="8" width="10.8" height="8" rx="2.2" fill="white" fillOpacity="0.22" />
+        <path
+          d="M10.1 9.15L15.4 12.25C15.72 12.44 15.72 12.9 15.4 13.09L10.1 16.19C9.77 16.38 9.35 16.14 9.35 15.76V9.58C9.35 9.2 9.77 8.96 10.1 9.15Z"
+          fill="white"
+        />
+      </svg>
+    </span>
+  );
+}
+
+/**
+ * Short Video / Reel Creator Badge — Magenta-Coral-Orange gradient spark badge with vertical reel play icon
+ */
+export function ShortCreatorBadge({ size = 16 }: { size?: number }) {
+  const gradId = React.useId();
+  return (
+    <span
+      title="Verified Short Video Creator"
+      aria-label="Short Creator Badge"
+      className="inline-flex items-center justify-center shrink-0 align-middle drop-shadow-2xs"
+      style={{ width: size, height: size }}
+    >
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        role="img"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={gradId} x1="2" y1="22" x2="22" y2="2" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#EC4899" />
+            <stop offset="50%" stopColor="#F43F5E" />
+            <stop offset="100%" stopColor="#FB923C" />
+          </linearGradient>
+        </defs>
+        <circle cx="12" cy="12" r="10.4" fill={`url(#${gradId})`} />
+        <rect
+          x="7.6"
+          y="5.6"
+          width="8.8"
+          height="12.8"
+          rx="2.3"
+          stroke="white"
+          strokeWidth="1.5"
+          fill="white"
+          fillOpacity="0.16"
+        />
+        <path
+          d="M10.75 9.55L14.55 11.75C14.8 11.9 14.8 12.26 14.55 12.41L10.75 14.61C10.5 14.76 10.18 14.57 10.18 14.28V9.88C10.18 9.59 10.5 9.4 10.75 9.55Z"
+          fill="white"
+        />
+        <path
+          d="M19.3 3.2L19.95 4.85L21.6 5.5L19.95 6.15L19.3 7.8L18.65 6.15L17 5.5L18.65 4.85L19.3 3.2Z"
+          fill="#FEF08A"
+        />
+      </svg>
+    </span>
+  );
+}
+
+/**
+ * Gaming & Streamer Badge — Emerald-Cyan hexagonal esports crest with crisp white controller emblem
+ */
+export function GamingBadge({ size = 16 }: { size?: number }) {
+  const gradId = React.useId();
+  return (
+    <span
+      title="Verified Gamer & Streamer"
+      aria-label="Gaming Badge"
+      className="inline-flex items-center justify-center shrink-0 align-middle drop-shadow-2xs"
+      style={{ width: size, height: size }}
+    >
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        role="img"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={gradId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#10B981" />
+            <stop offset="55%" stopColor="#14B8A6" />
+            <stop offset="100%" stopColor="#06B6D4" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M12 1.8L20.8 6.9V17.1L12 22.2L3.2 17.1V6.9L12 1.8Z"
+          fill={`url(#${gradId})`}
+        />
+        <path
+          d="M8.5 9.2H15.5C17.1 9.2 18.2 10.6 17.9 12.2L17.4 14.9C17.2 15.8 16.4 16.3 15.6 16.1C15.1 16 14.7 15.7 14.4 15.3L13.4 14.1H10.6L9.6 15.3C9.3 15.7 8.9 16 8.4 16.1C7.6 16.3 6.8 15.8 6.6 14.9L6.1 12.2C5.8 10.6 6.9 9.2 8.5 9.2Z"
+          fill="white"
+        />
+        <path d="M9.1 11V13.4M7.9 12.2H10.3" stroke="#0D9488" strokeWidth="1.2" strokeLinecap="round" />
+        <circle cx="14.9" cy="11.5" r="0.7" fill="#0D9488" />
+        <circle cx="13.7" cy="12.7" r="0.7" fill="#0D9488" />
+      </svg>
+    </span>
+  );
+}
+
+export function CategoryVerifiedBadge({
+  badgeType,
+  size = 15,
+}: {
+  badgeType?: VerifiedBadgeType | '' | null;
+  size?: number;
+}) {
+  if (badgeType === 'creator') return <CreatorBadge size={size} />;
+  if (badgeType === 'short_creator') return <ShortCreatorBadge size={size} />;
+  if (badgeType === 'gaming') return <GamingBadge size={size} />;
+  if (badgeType === 'blue') return <VerifiedBadge size={size} />;
+  return null;
 }
 
 export function ModeratorBadge({ size = 15 }: { size?: number }) {
@@ -72,26 +230,37 @@ export function UserBadges({
   user?: Partial<
     Pick<
       UserProfile,
-      'isVerified' | 'isModerator' | 'isAdmin' | 'isPopular' | 'role' | 'followersCount'
+      | 'isVerified'
+      | 'badgeType'
+      | 'isModerator'
+      | 'isAdmin'
+      | 'isPopular'
+      | 'role'
+      | 'followersCount'
     >
   > | null;
   size?: number;
   showLabels?: boolean;
 }) {
   if (!user) return null;
-  const isVerified = Boolean(user.isVerified);
+  const resolvedBadge = resolveVerifiedBadgeType(user);
   const isAdmin = Boolean(user.isAdmin || user.role === 'admin');
   const isMod = Boolean(user.isModerator || user.role === 'moderator');
   const isPopular = Boolean(user.isPopular || (user.followersCount || 0) >= 1000);
 
-  if (!isVerified && !isAdmin && !isMod && !isPopular) return null;
+  if (!resolvedBadge && !isAdmin && !isMod && !isPopular) return null;
 
   if (showLabels) {
     return (
       <span className="inline-flex flex-wrap items-center gap-1.5 align-middle">
-        {isVerified && (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0866FF]/10 text-[#0866FF] text-[11px] font-semibold">
-            <VerifiedBadge size={12} /> Verified
+        {resolvedBadge && (
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${getBadgePillClass(
+              resolvedBadge
+            )}`}
+          >
+            <CategoryVerifiedBadge badgeType={resolvedBadge} size={13} />
+            {ALL_BADGE_LABELS[resolvedBadge]}
           </span>
         )}
         {isAdmin && (
@@ -115,7 +284,7 @@ export function UserBadges({
 
   return (
     <span className="inline-flex items-center gap-0.5 align-middle shrink-0">
-      {isVerified && <VerifiedBadge size={size} />}
+      {resolvedBadge && <CategoryVerifiedBadge badgeType={resolvedBadge} size={size} />}
       {isAdmin && <AdminBadge size={size} />}
       {isMod && <ModeratorBadge size={size} />}
       {isPopular && <PopularBadge size={size} />}

@@ -16,13 +16,16 @@ import {
   BarChart3,
   BookOpen,
   CheckCircle2,
+  Clock,
   Coins,
   Compass,
+  ExternalLink,
   Eye,
   Film,
   HeartHandshake,
   HelpCircle,
   Layers,
+  Link2,
   Megaphone,
   Send,
   ShieldAlert,
@@ -30,10 +33,20 @@ import {
   Sparkles,
   Trash2,
   TrendingUp,
+  Upload,
   UserPlus,
   Users,
   Wallet,
+  XCircle,
 } from 'lucide-react';
+import {
+  ALL_BADGE_FULL_LABELS,
+  BADGE_CATEGORY_LIST,
+  VERIFIED_BADGE_CATEGORIES,
+  getBadgePillClass,
+  resolveVerifiedBadgeType,
+  submitBadgeApplication,
+} from '../badges';
 import { db, deleteMediaBatch, deleteMediaByUrl, handleFirestoreError, OperationType, uploadMediaFile, validateMediaFile } from '../firebase';
 import {
   AdminRevenueEntry,
@@ -45,11 +58,12 @@ import {
   ShortItem,
   UserPrivateInfo,
   UserProfile,
+  VerificationBadgeCategory,
   VerificationRequest,
   WithdrawalRequest,
 } from '../types';
 import { sortByNewest } from '../utils';
-import { Modal, UserAvatar, VerifiedBadge } from './SharedUI';
+import { CategoryVerifiedBadge, Modal, UserAvatar, UserBadges } from './SharedUI';
 
 export function CreatorDashboardView({
   currentUser,
@@ -100,6 +114,14 @@ export function CreatorDashboardView({
   // Verification form
   const [verTargetType, setVerTargetType] = useState<'profile' | 'page'>('profile');
   const [verTargetId, setVerTargetId] = useState(currentUser.uid);
+  const [verBadgeType, setVerBadgeType] = useState<VerificationBadgeCategory>('creator');
+  const [verChannelLink, setVerChannelLink] = useState('');
+  const [verFollowerCount, setVerFollowerCount] = useState(
+    String(currentUser.followersCount || '')
+  );
+  const [verProofDetails, setVerProofDetails] = useState('');
+  const [verReason, setVerReason] = useState('');
+  const [verShowIdFields, setVerShowIdFields] = useState(false);
   const [verIdType, setVerIdType] = useState<'nid' | 'passport' | 'driving_license'>('nid');
   const [verFullName, setVerFullName] = useState(currentUser.displayName);
   const [verDocNumber, setVerDocNumber] = useState('');
@@ -282,7 +304,18 @@ export function CreatorDashboardView({
 
   const handleSubmitVerification = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!verFullName.trim() || !verDocNumber.trim() || verSubmitting) return;
+    if (verSubmitting) return;
+    const cleanLink = verChannelLink.trim();
+    const cleanReason = verReason.trim();
+    if (!cleanLink) {
+      onToast('error', 'Please enter your channel, page, or profile link.');
+      return;
+    }
+    if (!cleanReason) {
+      onToast('error', 'Please provide a brief reason or bio for applying.');
+      return;
+    }
+
     setVerSubmitting(true);
     setVerProgress(0);
     try {
@@ -296,29 +329,41 @@ export function CreatorDashboardView({
       }
       const targetName =
         verTargetType === 'page'
-          ? myPages.find((p) => p.id === verTargetId)?.name || 'পেজ'
+          ? myPages.find((p) => p.id === verTargetId)?.name || 'Page'
           : currentUser.displayName;
-      await addDoc(collection(db, 'verificationRequests'), {
+      await submitBadgeApplication({
         userId: currentUser.uid,
         userName: currentUser.displayName,
         targetType: verTargetType,
         targetId: verTargetType === 'page' ? verTargetId : currentUser.uid,
         targetName,
+        badgeType: verBadgeType,
+        channelLink: cleanLink,
+        followerCount: verFollowerCount.trim() || String(currentUser.followersCount || 0),
+        proofDetails: verProofDetails.trim(),
+        reason: cleanReason,
         idType: verIdType,
-        fullName: verFullName.trim(),
-        documentNumber: verDocNumber.trim(),
+        fullName: verFullName.trim() || currentUser.displayName,
+        documentNumber: verDocNumber.trim() || 'N/A',
         documentImageURL: docUrl,
-        status: 'pending',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        canSetPendingOnProfile: !currentUser.isVerified,
       });
+      setVerChannelLink('');
+      setVerProofDetails('');
+      setVerReason('');
       setVerDocNumber('');
       setVerDocUrl('');
       setVerDocFile(null);
       setVerProgress(0);
-      onToast('success', 'ব্লু ব্যাজ ভেরিফিকেশন আবেদন জমা দেওয়া হয়েছে!');
+      onToast(
+        'success',
+        `${ALL_BADGE_FULL_LABELS[verBadgeType]} application submitted for review!`
+      );
     } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'ভেরিফিকেশন জমা দেওয়া যায়নি।');
+      onToast(
+        'error',
+        err instanceof Error ? err.message : 'Could not submit verification application.'
+      );
     } finally {
       setVerSubmitting(false);
     }
@@ -416,7 +461,7 @@ export function CreatorDashboardView({
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                 <span>ক্রিয়েটর ও পেজ ড্যাশবোর্ড</span>
-                {currentUser.isVerified && <VerifiedBadge size={15} />}
+                <UserBadges user={currentUser} size={16} />
               </h2>
               <p className="text-xs text-slate-500">পারফরম্যান্স, মনিটাইজেশন, ভেরিফিকেশন ও টুলস</p>
             </div>
@@ -433,7 +478,7 @@ export function CreatorDashboardView({
           {[
             { id: 'insights', label: 'পারফরম্যান্স ও ইনসাইটস' },
             { id: 'monetization', label: 'মনিটাইজেশন' },
-            { id: 'verification', label: 'ব্লু ব্যাজ ভেরিফিকেশন' },
+            { id: 'verification', label: 'Verified Badge' },
             { id: 'tools', label: 'প্রয়োজনীয় টুলস' },
             { id: 'guidance', label: 'গাইডলাইন ও সাহায্য' },
           ].map((t) => (
@@ -712,127 +757,429 @@ export function CreatorDashboardView({
         </div>
       )}
 
-      {/* SECTION 3: BLUE BADGE VERIFICATION */}
-      {section === 'verification' && (
-        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-4">
-          <div className="flex items-center gap-2.5">
-            <BadgeCheck className="w-6 h-6 text-[#0866FF]" />
-            <div>
-              <h3 className="text-base font-bold">ব্লু ব্যাজ ভেরিফিকেশন আবেদন</h3>
-              <p className="text-xs text-slate-500">
-                আপনার প্রোফাইল বা পেজের জন্য অফিশিয়াল ব্লু ব্যাজ পেতে জাতীয় পরিচয়পত্র / পাসপোর্ট তথ্য দিন।
-              </p>
+      {/* SECTION 3: CATEGORY VERIFIED BADGE APPLICATION */}
+      {section === 'verification' && (() => {
+        const currentResolvedBadge = resolveVerifiedBadgeType(currentUser);
+        const selectedMeta = VERIFIED_BADGE_CATEGORIES[verBadgeType];
+        const latestStatus = myVerifications[0]?.status;
+        const activeTargetId = verTargetType === 'page' ? verTargetId : currentUser.uid;
+        const hasPendingForTarget = myVerifications.some(
+          (v) => v.status === 'pending' && v.targetId === activeTargetId
+        );
+
+        return (
+          <div className="space-y-4">
+            {/* Current Status Banner */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className={`w-11 h-11 rounded-2xl ${selectedMeta.iconBgClass} text-white flex items-center justify-center shadow-sm`}>
+                    <BadgeCheck className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                      Apply for Verified Badge
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Choose the verified badge category that best matches your content on Esomaz.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Live Current Account Status Pill */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {currentResolvedBadge ? (
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold ${getBadgePillClass(
+                        currentResolvedBadge
+                      )}`}
+                    >
+                      <CategoryVerifiedBadge badgeType={currentResolvedBadge} size={15} />
+                      <span>{ALL_BADGE_FULL_LABELS[currentResolvedBadge]}</span>
+                    </span>
+                  ) : latestStatus === 'pending' || currentUser.verificationStatus === 'pending' ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>Application Pending</span>
+                    </span>
+                  ) : latestStatus === 'rejected' || currentUser.verificationStatus === 'rejected' ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300">
+                      <XCircle className="w-3.5 h-3.5" />
+                      <span>Previously Rejected</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      Not Verified Yet
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {hasPendingForTarget && (
+                <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-200">
+                  <Clock className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Pending review:</strong> You already have an open verification request
+                    for this {verTargetType}. Our team will review it shortly. You can still submit
+                    updated details for a different category or page if needed.
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleSubmitVerification} className="space-y-5">
+                {/* Step 1: Select Badge Category Radio Cards */}
+                <div className="space-y-2.5">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
+                    1. Select Badge Category
+                  </label>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {BADGE_CATEGORY_LIST.map((cat) => {
+                      const isSelected = verBadgeType === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setVerBadgeType(cat.id)}
+                          aria-pressed={isSelected}
+                          className={`relative text-left p-4 rounded-2xl border-2 transition-all cursor-pointer flex flex-col gap-2.5 ${
+                            isSelected
+                              ? cat.selectedCardClass
+                              : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-slate-50/50 dark:bg-slate-800/30'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-10 h-10 rounded-xl bg-white dark:bg-slate-900 shadow-xs border border-slate-200/70 dark:border-slate-700 flex items-center justify-center">
+                                <CategoryVerifiedBadge badgeType={cat.id} size={26} />
+                              </div>
+                              <div>
+                                <div className="text-sm font-bold text-slate-900 dark:text-white leading-tight">
+                                  {cat.label}
+                                </div>
+                                <div className={`text-[11px] font-semibold ${cat.accentText}`}>
+                                  {cat.tagline}
+                                </div>
+                              </div>
+                            </div>
+                            <span
+                              className={`w-4 h-4 rounded-full border-2 shrink-0 flex items-center justify-center ${
+                                isSelected
+                                  ? 'border-current ' + cat.accentText
+                                  : 'border-slate-300 dark:border-slate-600'
+                              }`}
+                            >
+                              {isSelected && <span className="w-2 h-2 rounded-full bg-current" />}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {cat.description}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Selected Badge Eligibility Hints */}
+                  <div className="rounded-xl p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/70 space-y-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-100">
+                      <CategoryVerifiedBadge badgeType={selectedMeta.id} size={15} />
+                      <span>Eligibility hints for {selectedMeta.label}</span>
+                    </div>
+                    <ul className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                      {selectedMeta.eligibilityHints.map((hint) => (
+                        <li key={hint} className="flex items-start gap-1.5">
+                          <CheckCircle2 className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${selectedMeta.accentText}`} />
+                          <span>{hint}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                {/* Step 2: Application Details */}
+                <div className="space-y-3">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
+                    2. Channel & Authenticity Details
+                  </label>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Applying For
+                      </label>
+                      <select
+                        value={verTargetType === 'profile' ? 'profile' : verTargetId}
+                        onChange={(e) => {
+                          if (e.target.value === 'profile') {
+                            setVerTargetType('profile');
+                            setVerTargetId(currentUser.uid);
+                          } else {
+                            setVerTargetType('page');
+                            setVerTargetId(e.target.value);
+                          }
+                        }}
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                      >
+                        <option value="profile">Profile: {currentUser.displayName}</option>
+                        {myPages.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            Page: {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Follower Count / Audience Size
+                      </label>
+                      <input
+                        type="text"
+                        value={verFollowerCount}
+                        onChange={(e) => setVerFollowerCount(e.target.value)}
+                        placeholder="e.g. 15,400 followers across Esomaz / YouTube"
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Channel / Page Link <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <Link2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="url"
+                        value={verChannelLink}
+                        onChange={(e) => setVerChannelLink(e.target.value)}
+                        placeholder="https://youtube.com/@yourchannel or your Esomaz / social page URL"
+                        required
+                        className="w-full h-10 pl-9 pr-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Proof of Authenticity (Optional links or notable achievements)
+                    </label>
+                    <input
+                      type="text"
+                      value={verProofDetails}
+                      onChange={(e) => setVerProofDetails(e.target.value)}
+                      placeholder="e.g. Featured videos, tournament links, other verified handles"
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Brief Reason / Bio for Applying <span className="text-rose-500">*</span>
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={verReason}
+                      onChange={(e) => setVerReason(e.target.value)}
+                      placeholder={`Tell us about your ${selectedMeta.shortLabel.toLowerCase()} content and why this account should be verified...`}
+                      required
+                      maxLength={1000}
+                      className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm resize-y"
+                    />
+                  </div>
+
+                  {/* Proof Screenshot / Optional Identity Upload */}
+                  <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        <Upload className="w-4 h-4 text-[#0866FF]" />
+                        <span>Upload Proof Screenshot or ID Document (Optional)</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setVerShowIdFields((prev) => !prev)}
+                        className="text-[11px] font-semibold text-[#0866FF] hover:underline cursor-pointer"
+                      >
+                        {verShowIdFields ? 'Hide ID details' : 'Add optional ID details'}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                      <input
+                        type="url"
+                        value={verDocUrl}
+                        onChange={(e) => setVerDocUrl(e.target.value)}
+                        placeholder="Screenshot / document image URL (optional)"
+                        className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                      />
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] || null;
+                          if (!f) {
+                            setVerDocFile(null);
+                            return;
+                          }
+                          try {
+                            validateMediaFile(f);
+                            setVerDocFile(f);
+                          } catch (err) {
+                            setVerDocFile(null);
+                            onToast('error', err instanceof Error ? err.message : 'Invalid image file.');
+                          }
+                        }}
+                        className="text-xs"
+                      />
+                    </div>
+
+                    {verShowIdFields && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                        <select
+                          value={verIdType}
+                          onChange={(e) => setVerIdType(e.target.value as typeof verIdType)}
+                          className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                        >
+                          <option value="nid">National ID (NID)</option>
+                          <option value="passport">Passport</option>
+                          <option value="driving_license">Driving License</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={verFullName}
+                          onChange={(e) => setVerFullName(e.target.value)}
+                          placeholder="Full legal name"
+                          className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={verDocNumber}
+                          onChange={(e) => setVerDocNumber(e.target.value)}
+                          placeholder="Document # (optional)"
+                          className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                        />
+                      </div>
+                    )}
+
+                    {verProgress > 0 && verProgress < 100 && (
+                      <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                        <div className="h-full bg-[#0866FF]" style={{ width: `${verProgress}%` }} />
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                    <span>Selected:</span>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-semibold ${getBadgePillClass(
+                        verBadgeType
+                      )}`}
+                    >
+                      <CategoryVerifiedBadge badgeType={verBadgeType} size={13} />
+                      {selectedMeta.label}
+                    </span>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={verSubmitting}
+                    className="px-6 h-10 rounded-full bg-[#0866FF] hover:bg-[#0756D6] text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-60 cursor-pointer transition-colors"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{verSubmitting ? 'Submitting...' : `Submit ${selectedMeta.label} Request`}</span>
+                  </button>
+                </div>
+              </form>
             </div>
-          </div>
 
-          <form onSubmit={handleSubmitVerification} className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <select
-                value={verTargetType === 'profile' ? 'profile' : verTargetId}
-                onChange={(e) => {
-                  if (e.target.value === 'profile') {
-                    setVerTargetType('profile');
-                    setVerTargetId(currentUser.uid);
-                  } else {
-                    setVerTargetType('page');
-                    setVerTargetId(e.target.value);
-                  }
-                }}
-                className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              >
-                <option value="profile">প্রোফাইল: {currentUser.displayName}</option>
-                {myPages.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    পেজ: {p.name}
-                  </option>
-                ))}
-              </select>
+            {/* Application History & Status */}
+            {myVerifications.length > 0 && (
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-3">
+                <div className="text-sm font-bold text-slate-900 dark:text-white">
+                  Your Verification Applications ({myVerifications.length})
+                </div>
+                <div className="space-y-2.5">
+                  {myVerifications.map((v) => {
+                    const reqBadge = v.badgeType || 'blue';
+                    return (
+                      <div
+                        key={v.id}
+                        className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 space-y-2 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-bold ${getBadgePillClass(
+                                reqBadge
+                              )}`}
+                            >
+                              <CategoryVerifiedBadge badgeType={reqBadge} size={13} />
+                              {ALL_BADGE_FULL_LABELS[reqBadge]}
+                            </span>
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              {v.targetName || v.userName}
+                            </span>
+                            <span className="text-slate-500 capitalize">({v.targetType})</span>
+                          </div>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[10px] tracking-wide ${
+                              v.status === 'approved'
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                : v.status === 'rejected'
+                                ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                            }`}
+                          >
+                            {v.status === 'approved'
+                              ? 'Approved ✓'
+                              : v.status === 'rejected'
+                              ? 'Rejected'
+                              : 'Pending Review'}
+                          </span>
+                        </div>
 
-              <select
-                value={verIdType}
-                onChange={(e) => setVerIdType(e.target.value as typeof verIdType)}
-                className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              >
-                <option value="nid">জাতীয় পরিচয়পত্র (NID)</option>
-                <option value="passport">পাসপোর্ট (Passport)</option>
-                <option value="driving_license">ড্রাইভিং লাইসেন্স</option>
-              </select>
-            </div>
+                        {(v.channelLink || v.followerCount) && (
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                            {v.channelLink && (
+                              <a
+                                href={v.channelLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[#0866FF] hover:underline truncate max-w-xs"
+                              >
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                                <span className="truncate">{v.channelLink}</span>
+                              </a>
+                            )}
+                            {v.followerCount && (
+                              <span>
+                                Followers: <strong className="font-mono-num">{v.followerCount}</strong>
+                              </span>
+                            )}
+                          </div>
+                        )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="text"
-                value={verFullName}
-                onChange={(e) => setVerFullName(e.target.value)}
-                placeholder="ডকুমেন্ট অনুযায়ী পূর্ণ নাম"
-                required
-                className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              />
-              <input
-                type="text"
-                value={verDocNumber}
-                onChange={(e) => setVerDocNumber(e.target.value)}
-                placeholder="NID / পাসপোর্ট নম্বর"
-                required
-                className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              />
-            </div>
+                        {v.reason && (
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                            <span className="font-semibold">Reason:</span> {v.reason}
+                          </p>
+                        )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-              <input
-                type="url"
-                value={verDocUrl}
-                onChange={(e) => setVerDocUrl(e.target.value)}
-                placeholder="ডকুমেন্ট ছবির URL (ঐচ্ছিক)"
-                className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-              />
-              <input
-                type="file"
-                accept="image/*"
-                onChange={(e) => {
-                  const f = e.target.files?.[0] || null;
-                  if (!f) { setVerDocFile(null); return; }
-                  try { validateMediaFile(f); setVerDocFile(f); } catch (err) {
-                    setVerDocFile(null);
-                    onToast('error', err instanceof Error ? err.message : 'অবৈধ ছবি ফাইল।');
-                  }
-                }}
-                className="text-xs"
-              />
-            </div>
-
-            {verProgress > 0 && verProgress < 100 && (
-              <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
-                <div className="h-full bg-[#0866FF]" style={{ width: `${verProgress}%` }} />
+                        {v.status === 'rejected' && v.rejectionReason && (
+                          <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-800/60 text-[11px] text-rose-700 dark:text-rose-300">
+                            <strong>Admin note:</strong> {v.rejectionReason}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
-
-            <button
-              type="submit"
-              disabled={verSubmitting}
-              className="px-6 h-10 rounded-full bg-[#0866FF] text-white text-xs font-bold cursor-pointer"
-            >
-              {verSubmitting ? 'জমা হচ্ছে...' : 'ভেরিফিকেশন আবেদন পাঠান'}
-            </button>
-          </form>
-
-          {myVerifications.length > 0 && (
-            <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-              <div className="text-xs font-bold text-slate-500">আপনার ভেরিফিকেশন আবেদনসমূহ</div>
-              {myVerifications.map((v) => (
-                <div key={v.id} className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs">
-                  <span>
-                    {v.targetName} · {v.idType.toUpperCase()} ({v.fullName})
-                  </span>
-                  <span className="font-bold">
-                    {v.status === 'approved' ? 'অনুমোদিত ✓' : v.status === 'rejected' ? 'বাতিল' : 'অপেক্ষমাণ'}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+          </div>
+        );
+      })()}
 
       {/* SECTION 4: CREATOR TOOLS */}
       {section === 'tools' && (

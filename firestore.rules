@@ -70,8 +70,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'displayName', 'nameLower', 'username', 'photoURL', 'coverURL',
           'bio', 'work', 'education', 'currentCity', 'relationshipStatus',
-          'linkedAccounts', 'emailNote', 'role', 'isVerified', 'isModerator',
-          'isAdmin', 'isPopular', 'isBanned', 'isProfileLocked',
+          'linkedAccounts', 'emailNote', 'role', 'isVerified', 'badgeType', 'verificationStatus',
+          'isModerator', 'isAdmin', 'isPopular', 'isBanned', 'isProfileLocked',
           'monetizationStatus', 'totalViews', 'followersCount', 'followingCount',
           'friendsCount', 'isOnline', 'lastSeen', 'createdAt', 'updatedAt'
         ])
@@ -90,6 +90,8 @@ service cloud.firestore {
         && (!('emailNote' in data) || data.emailNote == null || isOptStr(data.emailNote, 150))
         && (!('role' in data) || data.role in ['user', 'moderator', 'admin'])
         && (!('isVerified' in data) || data.isVerified is bool)
+        && (!('badgeType' in data) || data.badgeType == null || data.badgeType in ['', 'blue', 'creator', 'short_creator', 'gaming'])
+        && (!('verificationStatus' in data) || data.verificationStatus == null || data.verificationStatus in ['none', 'pending', 'approved', 'rejected'])
         && (!('isModerator' in data) || data.isModerator is bool)
         && (!('isAdmin' in data) || data.isAdmin is bool)
         && (!('isPopular' in data) || data.isPopular is bool)
@@ -121,6 +123,8 @@ service cloud.firestore {
         && (!changed.hasAny(['emailNote']) || data.emailNote == null || isOptStr(data.emailNote, 150))
         && (!changed.hasAny(['role']) || data.role in ['user', 'moderator', 'admin'])
         && (!changed.hasAny(['isVerified']) || data.isVerified is bool)
+        && (!changed.hasAny(['badgeType']) || data.badgeType == null || data.badgeType in ['', 'blue', 'creator', 'short_creator', 'gaming'])
+        && (!changed.hasAny(['verificationStatus']) || data.verificationStatus == null || data.verificationStatus in ['none', 'pending', 'approved', 'rejected'])
         && (!changed.hasAny(['isModerator']) || data.isModerator is bool)
         && (!changed.hasAny(['isAdmin']) || data.isAdmin is bool)
         && (!changed.hasAny(['isPopular']) || data.isPopular is bool)
@@ -175,6 +179,8 @@ service cloud.firestore {
             isOwner(userId)
             && (!('role' in incoming()) || incoming().role == 'user')
             && (!('isVerified' in incoming()) || incoming().isVerified == false)
+            && (!('badgeType' in incoming()) || incoming().badgeType == '')
+            && (!('verificationStatus' in incoming()) || incoming().verificationStatus == 'none')
             && (!('isModerator' in incoming()) || incoming().isModerator == false)
             && (!('isAdmin' in incoming()) || incoming().isAdmin == false)
             && (!('isPopular' in incoming()) || incoming().isPopular == false)
@@ -193,8 +199,14 @@ service cloud.firestore {
             'displayName', 'nameLower', 'username', 'photoURL', 'coverURL',
             'bio', 'work', 'education', 'currentCity', 'relationshipStatus',
             'linkedAccounts', 'isProfileLocked', 'isOnline', 'lastSeen',
-            'followingCount', 'updatedAt'
-          ]))
+            'followingCount', 'verificationStatus', 'updatedAt'
+          ]) && (
+            !incoming().diff(existing()).affectedKeys().hasAny(['verificationStatus'])
+            || (
+              incoming().verificationStatus == 'pending'
+              && (!('isVerified' in existing()) || existing().isVerified != true)
+            )
+          ))
           || (incoming().diff(existing()).affectedKeys().hasOnly([
             'followersCount', 'friendsCount', 'totalViews', 'updatedAt'
           ]))
@@ -479,7 +491,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'name', 'category', 'description', 'profileImage', 'coverImage',
           'creatorId', 'creatorName', 'admins', 'moderators', 'followersCount',
-          'isVerified', 'monetizationStatus', 'createdAt', 'updatedAt'
+          'isVerified', 'badgeType', 'verificationStatus', 'monetizationStatus', 'createdAt', 'updatedAt'
         ])
         && isNonEmptyStr(data.name, 120)
         && isNonEmptyStr(data.category, 80)
@@ -492,6 +504,8 @@ service cloud.firestore {
         && data.moderators is list && data.moderators.size() <= 30 && (data.moderators.size() == 0 || data.moderators[0] is string)
         && (!('followersCount' in data) || isNonNegNum(data.followersCount))
         && (!('isVerified' in data) || data.isVerified is bool)
+        && (!('badgeType' in data) || data.badgeType == null || data.badgeType in ['', 'blue', 'creator', 'short_creator', 'gaming'])
+        && (!('verificationStatus' in data) || data.verificationStatus == null || data.verificationStatus in ['none', 'pending', 'approved', 'rejected'])
         && (!('monetizationStatus' in data) || data.monetizationStatus in ['none', 'pending', 'approved', 'rejected'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -504,6 +518,8 @@ service cloud.firestore {
         && isValidPage(incoming())
         && incoming().creatorId == request.auth.uid
         && (!('isVerified' in incoming()) || incoming().isVerified == false)
+        && (!('badgeType' in incoming()) || incoming().badgeType == '')
+        && (!('verificationStatus' in incoming()) || incoming().verificationStatus == 'none')
         && (!('monetizationStatus' in incoming()) || incoming().monetizationStatus == 'none')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -978,9 +994,10 @@ service cloud.firestore {
     }
 
     function isValidVerification(data) {
-      return data.keys().hasAll(['userId', 'userName', 'targetType', 'targetId', 'idType', 'fullName', 'documentNumber', 'status', 'createdAt', 'updatedAt'])
+      return data.keys().hasAll(['userId', 'userName', 'targetType', 'targetId', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'userId', 'userName', 'targetType', 'targetId', 'targetName',
+          'badgeType', 'channelLink', 'followerCount', 'proofDetails', 'reason', 'rejectionReason',
           'idType', 'fullName', 'documentNumber', 'documentImageURL', 'status', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.userId)
@@ -988,10 +1005,16 @@ service cloud.firestore {
         && data.targetType in ['profile', 'page']
         && isValidId(data.targetId)
         && (!('targetName' in data) || isOptStr(data.targetName, 120))
-        && data.idType in ['nid', 'passport', 'driving_license']
-        && isNonEmptyStr(data.fullName, 120)
-        && isNonEmptyStr(data.documentNumber, 80)
-        && (!('documentImageURL' in data) || isOptStr(data.documentImageURL, 350000))
+        && (!('badgeType' in data) || data.badgeType == null || data.badgeType in ['blue', 'creator', 'short_creator', 'gaming'])
+        && (!('channelLink' in data) || data.channelLink == null || isOptStr(data.channelLink, 2000))
+        && (!('followerCount' in data) || data.followerCount == null || isOptStr(data.followerCount, 80))
+        && (!('proofDetails' in data) || data.proofDetails == null || isOptStr(data.proofDetails, 1000))
+        && (!('reason' in data) || data.reason == null || isOptStr(data.reason, 1500))
+        && (!('rejectionReason' in data) || data.rejectionReason == null || isOptStr(data.rejectionReason, 600))
+        && (!('idType' in data) || data.idType == null || data.idType in ['nid', 'passport', 'driving_license'])
+        && (!('fullName' in data) || data.fullName == null || isOptStr(data.fullName, 120))
+        && (!('documentNumber' in data) || data.documentNumber == null || isOptStr(data.documentNumber, 80))
+        && (!('documentImageURL' in data) || data.documentImageURL == null || isOptStr(data.documentImageURL, 350000))
         && data.status in ['pending', 'approved', 'rejected']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -1008,7 +1031,6 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isAdmin() && isValidId(reqId)
         && isValidVerification(incoming())
-        && existing().status == 'pending'
         && incoming().userId == existing().userId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;

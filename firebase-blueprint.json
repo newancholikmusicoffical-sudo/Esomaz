@@ -18,6 +18,8 @@
         "relationshipStatus": { "type": "string", "maxLength": 60 },
         "linkedAccounts": { "type": "object" },
         "isVerified": { "type": "boolean" },
+        "badgeType": { "type": "string", "enum": ["", "blue", "creator", "short_creator", "gaming"] },
+        "verificationStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
         "isModerator": { "type": "boolean" },
         "isAdmin": { "type": "boolean" },
         "isPopular": { "type": "boolean" },
@@ -176,6 +178,8 @@
         "moderators": { "type": "array" },
         "followersCount": { "type": "number" },
         "isVerified": { "type": "boolean" },
+        "badgeType": { "type": "string", "enum": ["", "blue", "creator", "short_creator", "gaming"] },
+        "verificationStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
         "monetizationStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -421,7 +425,7 @@
     },
     "VerificationRequest": {
       "title": "VerificationRequest",
-      "description": "Blue badge verification request with identity details",
+      "description": "Category-specific verified badge application (creator, short_creator, gaming, or legacy blue)",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -429,15 +433,21 @@
         "targetType": { "type": "string", "enum": ["profile", "page"] },
         "targetId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "targetName": { "type": "string", "maxLength": 120 },
+        "badgeType": { "type": "string", "enum": ["blue", "creator", "short_creator", "gaming"] },
+        "channelLink": { "type": "string", "maxLength": 2000 },
+        "followerCount": { "type": "string", "maxLength": 80 },
+        "proofDetails": { "type": "string", "maxLength": 1000 },
+        "reason": { "type": "string", "maxLength": 1500 },
+        "rejectionReason": { "type": "string", "maxLength": 600 },
         "idType": { "type": "string", "enum": ["nid", "passport", "driving_license"] },
-        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "documentNumber": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "documentNumber": { "type": "string", "maxLength": 80 },
         "documentImageURL": { "type": "string", "maxLength": 350000 },
         "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "userName", "targetType", "targetId", "idType", "fullName", "documentNumber", "status", "createdAt", "updatedAt"]
+      "required": ["userId", "userName", "targetType", "targetId", "status", "createdAt", "updatedAt"]
     },
     "Report": {
       "title": "Report",

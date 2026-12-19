@@ -17,6 +17,7 @@ import {
   Check,
   Coins,
   CreditCard,
+  ExternalLink,
   Eye,
   Flag,
   LayoutDashboard,
@@ -65,6 +66,7 @@ import {
   UserProfile,
   UserRole,
   VerificationRequest,
+  VerifiedBadgeType,
   WithdrawalRequest,
 } from '../types';
 import {
@@ -73,8 +75,17 @@ import {
   mergeAdNetworksConfig,
   mergeAdRevenueConfig,
 } from '../adUtils';
+import {
+  ALL_BADGE_FULL_LABELS,
+  ALL_BADGE_LABELS,
+  BADGE_CATEGORY_LIST,
+  approveBadgeApplication,
+  getBadgePillClass,
+  rejectBadgeApplication,
+  resolveVerifiedBadgeType,
+} from '../badges';
 import { formatLastSeen, sortByNewest } from '../utils';
-import { Modal, UserAvatar, UserBadges } from './SharedUI';
+import { CategoryVerifiedBadge, Modal, UserAvatar, UserBadges } from './SharedUI';
 
 type AdminTab =
   | 'overview'
@@ -140,7 +151,7 @@ export function AdminPanelView({
   const [editBio, setEditBio] = useState('');
   const [editEmailNote, setEditEmailNote] = useState('');
   const [editRole, setEditRole] = useState<UserRole>('user');
-  const [editVerified, setEditVerified] = useState(false);
+  const [editBadgeType, setEditBadgeType] = useState<VerifiedBadgeType | ''>('');
   const [editModerator, setEditModerator] = useState(false);
   const [editAdminBadge, setEditAdminBadge] = useState(false);
   const [editPopular, setEditPopular] = useState(false);
@@ -149,6 +160,12 @@ export function AdminPanelView({
   const [editEarningsDelta, setEditEarningsDelta] = useState('');
   const [editReason, setEditReason] = useState('');
   const [savingUserEdit, setSavingUserEdit] = useState(false);
+
+  const [verFilterType, setVerFilterType] = useState<'all' | VerifiedBadgeType>('all');
+  const [verFilterStatus, setVerFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
+  const [rejectModalReq, setRejectModalReq] = useState<VerificationRequest | null>(null);
+  const [rejectReasonText, setRejectReasonText] = useState('');
+  const [processingVerId, setProcessingVerId] = useState<string | null>(null);
 
   const [inspectingApp, setInspectingApp] = useState<MonetizationApplication | null>(null);
   const [previewDocImage, setPreviewDocImage] = useState<string | null>(null);
@@ -668,7 +685,7 @@ export function AdminPanelView({
     setEditBio(u.bio || '');
     setEditEmailNote(u.emailNote || '');
     setEditRole(u.role || (u.isAdmin ? 'admin' : u.isModerator ? 'moderator' : 'user'));
-    setEditVerified(Boolean(u.isVerified));
+    setEditBadgeType(resolveVerifiedBadgeType(u) || '');
     setEditModerator(Boolean(u.isModerator || u.role === 'moderator'));
     setEditAdminBadge(Boolean(u.isAdmin || u.role === 'admin'));
     setEditPopular(Boolean(u.isPopular));
@@ -699,7 +716,9 @@ export function AdminPanelView({
         bio: editBio.trim(),
         emailNote: editEmailNote.trim(),
         role: editRole,
-        isVerified: editVerified,
+        isVerified: Boolean(editBadgeType),
+        badgeType: editBadgeType,
+        verificationStatus: editBadgeType ? 'approved' : 'none',
         isModerator: editModerator || editRole === 'moderator',
         isAdmin: editAdminBadge || editRole === 'admin',
         isPopular: editPopular,
@@ -791,25 +810,33 @@ export function AdminPanelView({
     }
   };
 
-  const handleVerificationDecision = async (
-    req: VerificationRequest,
-    status: 'approved' | 'rejected'
-  ) => {
+  const handleApproveVerification = async (req: VerificationRequest) => {
+    if (processingVerId) return;
+    setProcessingVerId(req.id);
     try {
-      await updateDoc(doc(db, 'verificationRequests', req.id), {
-        status,
-        updatedAt: serverTimestamp(),
-      });
-      if (status === 'approved') {
-        const targetCol = req.targetType === 'page' ? 'pages' : 'users';
-        await updateDoc(doc(db, targetCol, req.targetId), {
-          isVerified: true,
-          updatedAt: serverTimestamp(),
-        });
-      }
-      onToast('success', status === 'approved' ? 'Blue Verified Badge granted!' : 'Verification request rejected.');
+      await approveBadgeApplication(req, currentUser);
+      const badgeKey: VerifiedBadgeType = req.badgeType || 'blue';
+      onToast('success', `${ALL_BADGE_FULL_LABELS[badgeKey]} granted to ${req.targetName || req.userName}!`);
     } catch {
-      onToast('error', 'Could not update verification request.');
+      onToast('error', 'Could not approve verification request.');
+    } finally {
+      setProcessingVerId(null);
+    }
+  };
+
+  const handleConfirmRejectVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectModalReq || processingVerId) return;
+    setProcessingVerId(rejectModalReq.id);
+    try {
+      await rejectBadgeApplication(rejectModalReq, rejectReasonText, currentUser);
+      onToast('success', `Verification request from ${rejectModalReq.targetName || rejectModalReq.userName} rejected.`);
+      setRejectModalReq(null);
+      setRejectReasonText('');
+    } catch {
+      onToast('error', 'Could not reject verification request.');
+    } finally {
+      setProcessingVerId(null);
     }
   };
 
@@ -2114,94 +2141,292 @@ export function AdminPanelView({
           </div>
         )}
 
-        {tab === 'verification' && (
-          <div className="space-y-3">
-            <h2 className="text-base font-bold">Verification Queue ({verifications.length})</h2>
-            {verifications.length === 0 ? (
-              <p className="text-xs text-slate-500">No verification requests yet.</p>
-            ) : (
-              verifications.map((v) => {
-                const applicant = allUsers.find((u) => u.uid === v.userId);
-                return (
-                  <div key={v.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <UserAvatar src={applicant?.photoURL} name={v.userName} size={38} />
-                        <div>
-                          <div className="font-bold text-sm flex items-center gap-1.5">
-                            <span>{v.targetName || v.userName}</span>
-                            <span className="text-[11px] font-normal text-slate-500">({v.targetType})</span>
+        {tab === 'verification' && (() => {
+          const normalized = verifications.map((v) => ({
+            ...v,
+            resolvedType: (v.badgeType || 'blue') as VerifiedBadgeType,
+          }));
+          const filtered = normalized.filter((v) => {
+            if (verFilterType !== 'all' && v.resolvedType !== verFilterType) return false;
+            if (verFilterStatus !== 'all' && v.status !== verFilterStatus) return false;
+            return true;
+          });
+          const countByType = (t: VerifiedBadgeType) =>
+            normalized.filter((v) => v.resolvedType === t).length;
+          const countByStatus = (s: 'pending' | 'approved' | 'rejected') =>
+            normalized.filter((v) => v.status === s).length;
+
+          return (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                    Verification Requests ({filtered.length} / {verifications.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Review category-specific badge applications, inspect channel links, and approve or reject.
+                  </p>
+                </div>
+              </div>
+
+              {/* Filters: Badge Type & Status */}
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 p-3 space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mr-1">
+                    Badge:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setVerFilterType('all')}
+                    className={`px-3 py-1 rounded-full font-semibold cursor-pointer ${
+                      verFilterType === 'all'
+                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    All ({verifications.length})
+                  </button>
+                  {(['creator', 'short_creator', 'gaming', 'blue'] as VerifiedBadgeType[]).map((bt) => (
+                    <button
+                      key={bt}
+                      type="button"
+                      onClick={() => setVerFilterType(bt)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-semibold cursor-pointer border ${
+                        verFilterType === bt
+                          ? getBadgePillClass(bt) + ' ring-1 ring-current'
+                          : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      <CategoryVerifiedBadge badgeType={bt} size={13} />
+                      <span>{ALL_BADGE_LABELS[bt]}</span>
+                      <span className="opacity-70 font-mono-num">({countByType(bt)})</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mr-1">
+                    Status:
+                  </span>
+                  {(['all', 'pending', 'approved', 'rejected'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setVerFilterStatus(st)}
+                      className={`px-3 py-1 rounded-full font-semibold capitalize cursor-pointer border ${
+                        verFilterStatus === st
+                          ? 'bg-[#0866FF] text-white border-[#0866FF]'
+                          : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {st} ({st === 'all' ? verifications.length : countByStatus(st)})
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filtered.length === 0 ? (
+                <div className="p-8 text-center rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+                  No verification requests match your current filter.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filtered.map((v) => {
+                    const applicant = allUsers.find((u) => u.uid === v.userId);
+                    const hasLegacyId =
+                      v.documentNumber && v.documentNumber !== 'N/A' && v.fullName;
+                    const isBusy = processingVerId === v.id;
+
+                    return (
+                      <div
+                        key={v.id}
+                        className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3 text-xs"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <UserAvatar src={applicant?.photoURL} name={v.userName} size={42} />
+                            <div className="min-w-0">
+                              <div className="font-bold text-sm flex flex-wrap items-center gap-1.5">
+                                <span className="truncate">{v.targetName || v.userName}</span>
+                                {applicant && <UserBadges user={applicant} size={13} />}
+                                <span className="text-[11px] font-normal text-slate-500 capitalize">
+                                  ({v.targetType})
+                                </span>
+                              </div>
+                              <div className="text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span>Account: {v.userName}</span>
+                                <span>·</span>
+                                <span className="font-mono-num">
+                                  On-platform followers: {applicant?.followersCount || 0}
+                                </span>
+                              </div>
+                            </div>
                           </div>
-                          <div className="text-slate-500">
-                            Account: {v.userName} · Followers: {applicant?.followersCount || 0}
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-bold text-[11px] ${getBadgePillClass(
+                                v.resolvedType
+                              )}`}
+                            >
+                              <CategoryVerifiedBadge badgeType={v.resolvedType} size={13} />
+                              {ALL_BADGE_FULL_LABELS[v.resolvedType]}
+                            </span>
+                            <span
+                              className={`px-2.5 py-1 rounded-full font-bold uppercase text-[10px] tracking-wide ${
+                                v.status === 'approved'
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                  : v.status === 'rejected'
+                                  ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                              }`}
+                            >
+                              {v.status}
+                            </span>
                           </div>
                         </div>
-                      </div>
-                      <span className={`px-2.5 py-0.5 rounded-full font-bold uppercase text-[11px] ${
-                        v.status === 'approved'
-                          ? 'bg-emerald-100 text-emerald-700'
-                          : v.status === 'rejected'
-                          ? 'bg-rose-100 text-rose-700'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}>
-                        {v.status}
-                      </span>
-                    </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60">
-                      <div><span className="text-slate-500">ID Type:</span> <strong>{v.idType.toUpperCase()}</strong></div>
-                      <div><span className="text-slate-500">Full Name:</span> <strong>{v.fullName}</strong></div>
-                      <div><span className="text-slate-500">Document #:</span> <strong className="font-mono-num">{v.documentNumber}</strong></div>
-                    </div>
+                        {/* Application Details Grid */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                          <div>
+                            <div className="text-[10px] uppercase font-bold tracking-wider text-slate-500">
+                              Channel / Page Link
+                            </div>
+                            {v.channelLink ? (
+                              <a
+                                href={v.channelLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[#0866FF] font-semibold hover:underline break-all mt-0.5"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                                <span>{v.channelLink}</span>
+                              </a>
+                            ) : (
+                              <span className="text-slate-400">Not provided</span>
+                            )}
+                          </div>
+                          <div>
+                            <div className="text-[10px] uppercase font-bold tracking-wider text-slate-500">
+                              Submitted Follower Count
+                            </div>
+                            <div className="font-bold font-mono-num mt-0.5">
+                              {v.followerCount || String(applicant?.followersCount || 0)}
+                            </div>
+                          </div>
+                          {v.proofDetails && (
+                            <div className="md:col-span-2">
+                              <div className="text-[10px] uppercase font-bold tracking-wider text-slate-500">
+                                Proof of Authenticity
+                              </div>
+                              <div className="text-slate-700 dark:text-slate-200 mt-0.5">
+                                {v.proofDetails}
+                              </div>
+                            </div>
+                          )}
+                          {v.reason && (
+                            <div className="md:col-span-2">
+                              <div className="text-[10px] uppercase font-bold tracking-wider text-slate-500">
+                                Reason / Bio for Applying
+                              </div>
+                              <div className="text-slate-700 dark:text-slate-200 mt-0.5 whitespace-pre-wrap">
+                                {v.reason}
+                              </div>
+                            </div>
+                          )}
+                        </div>
 
-                    {v.documentImageURL && (
-                      <div className="flex items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() => setPreviewDocImage(v.documentImageURL || null)}
-                          className="group relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 cursor-pointer"
-                        >
-                          <img
-                            src={v.documentImageURL}
-                            alt="Verification Document"
-                            referrerPolicy="no-referrer"
-                            className="w-40 h-24 object-cover group-hover:scale-105 transition-transform"
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPreviewDocImage(v.documentImageURL || null)}
-                          className="text-[#0866FF] font-semibold hover:underline cursor-pointer"
-                        >
-                          Preview Full Document Image
-                        </button>
-                      </div>
-                    )}
+                        {hasLegacyId && (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 rounded-lg border border-slate-200/70 dark:border-slate-700/70 text-[11px]">
+                            <div>
+                              <span className="text-slate-500">ID Type:</span>{' '}
+                              <strong>{(v.idType || 'nid').toUpperCase()}</strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Full Name:</span>{' '}
+                              <strong>{v.fullName}</strong>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Document #:</span>{' '}
+                              <strong className="font-mono-num">{v.documentNumber}</strong>
+                            </div>
+                          </div>
+                        )}
 
-                    {v.status === 'pending' && (
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleVerificationDecision(v, 'approved')}
-                          className="px-4 py-1.5 rounded-full bg-emerald-600 text-white font-bold cursor-pointer"
-                        >
-                          Approve Blue Badge
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleVerificationDecision(v, 'rejected')}
-                          className="px-4 py-1.5 rounded-full bg-rose-600 text-white font-bold cursor-pointer"
-                        >
-                          Reject
-                        </button>
+                        {v.documentImageURL && (
+                          <div className="flex flex-wrap items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewDocImage(v.documentImageURL || null)}
+                              className="group relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 cursor-pointer"
+                            >
+                              <img
+                                src={v.documentImageURL}
+                                alt="Verification Proof"
+                                referrerPolicy="no-referrer"
+                                className="w-40 h-24 object-cover group-hover:scale-105 transition-transform"
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPreviewDocImage(v.documentImageURL || null)}
+                              className="text-[#0866FF] font-semibold hover:underline cursor-pointer"
+                            >
+                              Preview Full Proof / Document Image
+                            </button>
+                          </div>
+                        )}
+
+                        {v.status === 'rejected' && v.rejectionReason && (
+                          <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300 text-[11px]">
+                            <strong>Rejection reason:</strong> {v.rejectionReason}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {v.status !== 'approved' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleApproveVerification(v)}
+                              className="px-4 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Approve {ALL_BADGE_LABELS[v.resolvedType]} Badge</span>
+                            </button>
+                          )}
+                          {v.status === 'pending' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setRejectModalReq(v);
+                                setRejectReasonText(v.rejectionReason || '');
+                              }}
+                              className="px-4 py-1.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-bold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>Reject</span>
+                            </button>
+                          )}
+                          {applicant && (
+                            <button
+                              type="button"
+                              onClick={() => void openEditUserModal(applicant)}
+                              className="px-3.5 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                            >
+                              Manage User Badges
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        )}
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {tab === 'reports' && (
           <div className="space-y-4">
@@ -2326,13 +2551,67 @@ export function AdminPanelView({
             </div>
 
             {/* Badges Assignment */}
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-2">
-              <div className="font-bold">Assigned Badges</div>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={editVerified} onChange={(e) => setEditVerified(e.target.checked)} />
-                  <span>Blue Verified Badge</span>
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-bold">Assigned Badges</div>
+                {editBadgeType && (
+                  <button
+                    type="button"
+                    onClick={() => setEditBadgeType('')}
+                    className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                  >
+                    Revoke Verified Badge
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Verified Badge Category
                 </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={editBadgeType}
+                    onChange={(e) => setEditBadgeType(e.target.value as VerifiedBadgeType | '')}
+                    className="flex-1 min-w-[200px] h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  >
+                    <option value="">None / Revoked</option>
+                    <option value="creator">Creator Badge (Long-form Video)</option>
+                    <option value="short_creator">Short Creator Badge (Shorts / Reels)</option>
+                    <option value="gaming">Gaming Badge (Gamers / Streamers)</option>
+                    <option value="blue">Blue Verified Badge (Legacy)</option>
+                  </select>
+                  {editBadgeType && (
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${getBadgePillClass(
+                        editBadgeType
+                      )}`}
+                    >
+                      <CategoryVerifiedBadge badgeType={editBadgeType} size={14} />
+                      <span>{ALL_BADGE_LABELS[editBadgeType]}</span>
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {BADGE_CATEGORY_LIST.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setEditBadgeType(cat.id)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
+                        editBadgeType === cat.id
+                          ? cat.pillClass + ' ring-1 ring-current'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      <CategoryVerifiedBadge badgeType={cat.id} size={13} />
+                      <span>{cat.shortLabel}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={editModerator} onChange={(e) => setEditModerator(e.target.checked)} />
                   <span>Moderator Badge</span>
@@ -2343,7 +2622,7 @@ export function AdminPanelView({
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={editPopular} onChange={(e) => setEditPopular(e.target.checked)} />
-                  <span>Popular Person Badge</span>
+                  <span>Popular Badge</span>
                 </label>
               </div>
             </div>
@@ -2530,6 +2809,63 @@ export function AdminPanelView({
             referrerPolicy="no-referrer"
             className="w-full max-h-[70vh] object-contain rounded-xl bg-black/5"
           />
+        )}
+      </Modal>
+
+      {/* Modal 4: Reject Verification Request (Optional Reason) */}
+      <Modal
+        open={Boolean(rejectModalReq)}
+        onClose={() => {
+          setRejectModalReq(null);
+          setRejectReasonText('');
+        }}
+        title="Reject Verification Request"
+        maxWidth="max-w-md"
+      >
+        {rejectModalReq && (
+          <form onSubmit={handleConfirmRejectVerification} className="space-y-4 text-xs">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 space-y-1">
+              <div className="font-bold text-slate-900 dark:text-white">
+                {rejectModalReq.targetName || rejectModalReq.userName}
+              </div>
+              <div className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                <CategoryVerifiedBadge badgeType={rejectModalReq.badgeType || 'blue'} size={13} />
+                <span>{ALL_BADGE_FULL_LABELS[rejectModalReq.badgeType || 'blue']}</span>
+              </div>
+            </div>
+            <div>
+              <label className="block font-semibold mb-1.5">
+                Rejection Reason (Optional — shown to applicant)
+              </label>
+              <textarea
+                rows={3}
+                value={rejectReasonText}
+                onChange={(e) => setRejectReasonText(e.target.value)}
+                placeholder="e.g. Channel link could not be verified, insufficient original content, please reapply once active."
+                maxLength={500}
+                className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setRejectModalReq(null);
+                  setRejectReasonText('');
+                }}
+                className="px-4 h-9 rounded-full bg-slate-100 dark:bg-slate-800 font-semibold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={processingVerId === rejectModalReq.id}
+                className="px-5 h-9 rounded-full bg-rose-600 hover:bg-rose-700 text-white font-bold disabled:opacity-60 cursor-pointer"
+              >
+                {processingVerId === rejectModalReq.id ? 'Rejecting...' : 'Confirm Reject'}
+              </button>
+            </div>
+          </form>
         )}
       </Modal>
     </div>

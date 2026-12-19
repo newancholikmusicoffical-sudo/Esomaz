@@ -41,7 +41,7 @@ import {
   resolveVideoAdSlot,
 } from '../adUtils';
 import { extractYouTubeId, formatRelativeTime, sortByNewest } from '../utils';
-import { Modal, UserAvatar, VerifiedBadge } from './SharedUI';
+import { Modal, UserAvatar, UserBadges } from './SharedUI';
 import { SponsoredAdSlot } from './SponsoredAdSlot';
 import { VideoAdOverlay } from './VideoAdOverlay';
 
@@ -190,6 +190,7 @@ export function ShortsView({
               <React.Fragment key={short.id}>
                 <ShortCard
                   short={short}
+                  authorProfile={authorProfile}
                   currentUser={currentUser}
                   isAuthorMonetized={isAuthorMonetized}
                   canServeAd={canServeAd}
@@ -356,6 +357,7 @@ function ShortsAdBreakCard({
 
 function ShortCard({
   short,
+  authorProfile,
   currentUser,
   isAuthorMonetized,
   canServeAd,
@@ -369,6 +371,7 @@ function ShortCard({
   onToast,
 }: {
   short: ShortItem;
+  authorProfile?: UserProfile;
   currentUser: UserProfile;
   isAuthorMonetized: boolean;
   canServeAd: boolean;
@@ -550,7 +553,7 @@ function ShortCard({
               >
                 <UserAvatar src={short.authorPhoto} name={short.authorName} size={34} />
                 <span className="font-bold text-sm truncate">{short.authorName}</span>
-                {short.authorVerified && <VerifiedBadge size={14} />}
+                <UserBadges user={authorProfile || { isVerified: short.authorVerified }} size={14} />
               </button>
               {short.title && <p className="text-xs text-white/90 line-clamp-2">{short.title}</p>}
               <div className="flex items-center gap-2 text-[11px] text-white/75 mt-1 font-mono-num">

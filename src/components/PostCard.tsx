@@ -1168,7 +1168,12 @@ export function PostCard({
                   <UserAvatar src={r.userPhoto} name={r.userName} size={38} />
                   <div className="flex items-center gap-1.5 font-semibold text-sm text-slate-900 dark:text-white">
                     <span>{r.userName}</span>
-                    {r.userVerified && <VerifiedBadge size={14} />}
+                    <UserBadges
+                      user={
+                        allUsers.find((u) => u.uid === r.userId) || { isVerified: r.userVerified }
+                      }
+                      size={14}
+                    />
                   </div>
                 </div>
                 <span className="text-lg">{REACTION_META[r.type]?.emoji || '👍'}</span>

@@ -61,6 +61,10 @@ export interface LinkedAccounts {
 
 export type UserRole = 'user' | 'moderator' | 'admin';
 
+export type VerifiedBadgeType = 'blue' | 'creator' | 'short_creator' | 'gaming';
+export type VerificationBadgeCategory = 'creator' | 'short_creator' | 'gaming';
+export type VerificationStatus = 'none' | 'pending' | 'approved' | 'rejected';
+
 export interface UserProfile {
   uid: string;
   displayName: string;
@@ -77,6 +81,8 @@ export interface UserProfile {
   linkedAccounts?: LinkedAccounts;
   role?: UserRole;
   isVerified?: boolean;
+  badgeType?: VerifiedBadgeType | '';
+  verificationStatus?: VerificationStatus;
   isModerator?: boolean;
   isAdmin?: boolean;
   isPopular?: boolean;
@@ -213,6 +219,8 @@ export interface PageItem {
   moderators: string[];
   followersCount?: number;
   isVerified?: boolean;
+  badgeType?: VerifiedBadgeType | '';
+  verificationStatus?: VerificationStatus;
   monetizationStatus?: 'none' | 'pending' | 'approved' | 'rejected';
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -502,9 +510,15 @@ export interface VerificationRequest {
   targetType: 'profile' | 'page';
   targetId: string;
   targetName?: string;
-  idType: 'nid' | 'passport' | 'driving_license';
-  fullName: string;
-  documentNumber: string;
+  badgeType?: VerifiedBadgeType;
+  channelLink?: string;
+  followerCount?: string;
+  proofDetails?: string;
+  reason?: string;
+  rejectionReason?: string;
+  idType?: 'nid' | 'passport' | 'driving_license';
+  fullName?: string;
+  documentNumber?: string;
   documentImageURL?: string;
   status: 'pending' | 'approved' | 'rejected';
   createdAt?: unknown;
