@@ -1207,7 +1207,12 @@ function AppContent() {
 
   const activeFlagRouteSet = new Set(
     features
-      .filter((f) => f.route && (f.status === 'disabled' || f.status === 'hidden'))
+      .filter(
+        (f) =>
+          f.category === 'Main Navigation' &&
+          f.route &&
+          (f.status === 'disabled' || f.status === 'hidden')
+      )
       .map((f) => f.route as string)
   );
   const dynamicSidebarMenus = getMenuItems('sidebar', isAdmin, Boolean(currentUser.isVerified));

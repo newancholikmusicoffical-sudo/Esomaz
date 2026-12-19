@@ -34,11 +34,13 @@ import { UserProfile } from '../types';
 import { UserAvatar, UserBadges } from './SharedUI';
 
 interface MenuEntry {
+  id: string;
   to: string;
   title: string;
   desc: string;
   icon: React.ReactNode;
   group: string;
+  featureKey?: string;
   adminOnly?: boolean;
 }
 
@@ -55,53 +57,43 @@ export function MenuHubView({
   onToggleDarkMode: () => void;
   onLogout: () => void;
 }) {
-  const { features } = useFeatureFlags();
+  const { getFlag } = useFeatureFlags();
   const [query, setQuery] = useState('');
 
-  const flagByRoute = useMemo(() => {
-    const map = new Map<string, { name: string; status: string; visibility: string }>();
-    features.forEach((f) => {
-      if (f.route) {
-        map.set(f.route, { name: f.name, status: f.status, visibility: f.visibility });
-      }
-    });
-    return map;
-  }, [features]);
-
-  const entries: (MenuEntry & { comingSoon?: boolean })[] = useMemo(
+  const entries: MenuEntry[] = useMemo(
     () => [
       // Social
-      { to: '/', title: 'Home Feed', desc: 'Friends, Pages & Groups posts', icon: <Home className="w-5 h-5 text-[#0866FF]" />, group: 'Social' },
-      { to: '/feeds', title: 'Feeds', desc: 'Most Recent, Favorites, Friends, Groups, Pages', icon: <Newspaper className="w-5 h-5 text-sky-600" />, group: 'Social' },
-      { to: '/friends', title: 'Friends', desc: 'Requests, Suggestions, All Friends, Birthdays', icon: <Users className="w-5 h-5 text-blue-600" />, group: 'Social' },
-      { to: '/chat', title: 'Messenger', desc: 'Chats, Media, Emoji, Block & Requests', icon: <MessageCircle className="w-5 h-5 text-indigo-500" />, group: 'Social' },
-      { to: '/notifications', title: 'Notifications', desc: 'All alerts, replies, likes & invites', icon: <Bell className="w-5 h-5 text-rose-500" />, group: 'Social' },
+      { id: 'home', to: '/', title: 'Home Feed', desc: 'Friends, Pages & Groups posts', icon: <Home className="w-5 h-5 text-[#0866FF]" />, group: 'Social', featureKey: 'nav_home_feed' },
+      { id: 'feeds', to: '/feeds', title: 'Feeds', desc: 'Most Recent, Favorites, Friends, Groups, Pages', icon: <Newspaper className="w-5 h-5 text-sky-600" />, group: 'Social', featureKey: 'other_feeds' },
+      { id: 'friends', to: '/friends', title: 'Friends', desc: 'Requests, Suggestions, All Friends, Birthdays', icon: <Users className="w-5 h-5 text-blue-600" />, group: 'Social', featureKey: 'nav_friends' },
+      { id: 'chat', to: '/chat', title: 'Messenger', desc: 'Chats, Media, Emoji, Block & Requests', icon: <MessageCircle className="w-5 h-5 text-indigo-500" />, group: 'Social' },
+      { id: 'notifications', to: '/notifications', title: 'Notifications', desc: 'All alerts, replies, likes & invites', icon: <Bell className="w-5 h-5 text-rose-500" />, group: 'Social', featureKey: 'nav_notifications' },
 
       // Video & Entertainment
-      { to: '/shorts', title: 'Reels / Shorts', desc: 'Short vertical videos & creators', icon: <Film className="w-5 h-5 text-rose-500" />, group: 'Entertainment & Video' },
-      { to: '/watch', title: 'Watch / Video', desc: 'Videos, Live, Shows, Saved & Quality', icon: <Tv className="w-5 h-5 text-pink-600" />, group: 'Entertainment & Video' },
-      { to: '/gaming', title: 'Gaming', desc: 'Gaming clips, Live & Gaming Groups', icon: <Gamepad2 className="w-5 h-5 text-emerald-600" />, group: 'Entertainment & Video' },
+      { id: 'shorts', to: '/shorts', title: 'Reels / Shorts', desc: 'Short vertical videos & creators', icon: <Film className="w-5 h-5 text-rose-500" />, group: 'Entertainment & Video', featureKey: 'nav_reels' },
+      { id: 'watch', to: '/watch', title: 'Watch / Video', desc: 'Videos, Live, Shows, Saved & Quality', icon: <Tv className="w-5 h-5 text-pink-600" />, group: 'Entertainment & Video', featureKey: 'nav_watch_video' },
+      { id: 'gaming', to: '/gaming', title: 'Gaming', desc: 'Gaming clips, Live & Gaming Groups', icon: <Gamepad2 className="w-5 h-5 text-emerald-600" />, group: 'Entertainment & Video', featureKey: 'gaming_gaming_videos' },
 
       // Community & Events
-      { to: '/groups', title: 'Groups', desc: 'Public/Private communities & roles', icon: <UsersRound className="w-5 h-5 text-teal-600" />, group: 'Community & Events' },
-      { to: '/events', title: 'Events', desc: 'Public/Private/Online, RSVP & Birthdays', icon: <Calendar className="w-5 h-5 text-amber-600" />, group: 'Community & Events' },
-      { to: '/fundraisers', title: 'Fundraisers & Social Good', desc: 'Crisis Response, Blood Donations & Climate', icon: <HeartHandshake className="w-5 h-5 text-rose-600" />, group: 'Community & Events' },
-      { to: '/memories', title: 'Memories', desc: 'On This Day & past moments', icon: <Clock className="w-5 h-5 text-indigo-600" />, group: 'Community & Events' },
-      { to: '/saved', title: 'Saved', desc: 'Bookmarked posts, videos & items', icon: <Bookmark className="w-5 h-5 text-violet-600" />, group: 'Community & Events' },
+      { id: 'groups', to: '/groups', title: 'Groups', desc: 'Public/Private communities & roles', icon: <UsersRound className="w-5 h-5 text-teal-600" />, group: 'Community & Events', featureKey: 'group_create_group' },
+      { id: 'events', to: '/events', title: 'Events', desc: 'Public/Private/Online, RSVP & Birthdays', icon: <Calendar className="w-5 h-5 text-amber-600" />, group: 'Community & Events', featureKey: 'event_create_event' },
+      { id: 'fundraisers', to: '/fundraisers', title: 'Fundraisers & Social Good', desc: 'Crisis Response, Blood Donations & Climate', icon: <HeartHandshake className="w-5 h-5 text-rose-600" />, group: 'Community & Events', featureKey: 'fundraiser_fundraiser' },
+      { id: 'memories', to: '/memories', title: 'Memories', desc: 'On This Day & past moments', icon: <Clock className="w-5 h-5 text-indigo-600" />, group: 'Community & Events', featureKey: 'other_memories' },
+      { id: 'saved', to: '/saved', title: 'Saved', desc: 'Bookmarked posts, videos & items', icon: <Bookmark className="w-5 h-5 text-violet-600" />, group: 'Community & Events', featureKey: 'other_saved' },
 
       // Creator & Business
-      { to: '/pages', title: 'Pages', desc: 'Business & creator pages, roles & posts', icon: <Flag className="w-5 h-5 text-amber-600" />, group: 'Creator & Business' },
-      { to: '/creator', title: 'Creator Dashboard', desc: 'Insights, Monetization & Payouts', icon: <BarChart3 className="w-5 h-5 text-blue-600" />, group: 'Creator & Business' },
-      { to: '/creator', title: 'Verified Badge', desc: 'Creator, Short Creator & Gaming badges', icon: <BadgeCheck className="w-5 h-5 text-violet-600" />, group: 'Creator & Business' },
-      { to: '/ads', title: 'Ads Manager', desc: 'Boost posts, campaigns & wallet top-up', icon: <Megaphone className="w-5 h-5 text-orange-600" />, group: 'Creator & Business' },
-      { to: '/marketplace', title: 'Marketplace', desc: 'Buy, sell, categories & seller chat', icon: <ShoppingBag className="w-5 h-5 text-emerald-600" />, group: 'Creator & Business' },
+      { id: 'pages', to: '/pages', title: 'Pages', desc: 'Business & creator pages, roles & posts', icon: <Flag className="w-5 h-5 text-amber-600" />, group: 'Creator & Business', featureKey: 'page_create_page' },
+      { id: 'creator', to: '/creator', title: 'Creator Dashboard', desc: 'Insights, Monetization & Payouts', icon: <BarChart3 className="w-5 h-5 text-blue-600" />, group: 'Creator & Business', featureKey: 'monetize_content_monetization' },
+      { id: 'verified', to: '/creator', title: 'Verified Badge', desc: 'Creator, Short Creator & Gaming badges', icon: <BadgeCheck className="w-5 h-5 text-violet-600" />, group: 'Creator & Business' },
+      { id: 'ads', to: '/ads', title: 'Ads Manager', desc: 'Boost posts, campaigns & wallet top-up', icon: <Megaphone className="w-5 h-5 text-orange-600" />, group: 'Creator & Business', featureKey: 'other_ads_manager' },
+      { id: 'marketplace', to: '/marketplace', title: 'Marketplace', desc: 'Buy, sell, categories & seller chat', icon: <ShoppingBag className="w-5 h-5 text-emerald-600" />, group: 'Creator & Business', featureKey: 'nav_marketplace' },
 
       // Settings, Privacy & Security
-      { to: '/settings', title: 'Settings & Privacy', desc: 'Accounts, 2FA, Blocking, Media & Alerts', icon: <Settings className="w-5 h-5 text-slate-600 dark:text-slate-300" />, group: 'Settings & Safety' },
-      { to: '/settings', title: 'Security & Privacy Checkup', desc: 'Password, login alerts & profile lock', icon: <Lock className="w-5 h-5 text-indigo-600" />, group: 'Settings & Safety' },
-      { to: '/settings/language', title: 'Language & Region', desc: 'English, Bengali & global languages', icon: <Globe className="w-5 h-5 text-emerald-600" />, group: 'Settings & Safety' },
-      { to: '/help', title: 'Help & Support', desc: 'FAQs, report a problem & inbox', icon: <HelpCircle className="w-5 h-5 text-cyan-600" />, group: 'Settings & Safety' },
-      { to: '/admin', title: 'Admin Panel', desc: 'Manage users, badges, ads & reports', icon: <Shield className="w-5 h-5 text-rose-600" />, group: 'Settings & Safety', adminOnly: true },
+      { id: 'settings', to: '/settings', title: 'Settings & Privacy', desc: 'Accounts, 2FA, Blocking, Media & Alerts', icon: <Settings className="w-5 h-5 text-slate-600 dark:text-slate-300" />, group: 'Settings & Safety' },
+      { id: 'security', to: '/settings', title: 'Security & Privacy Checkup', desc: 'Password, login alerts & profile lock', icon: <Lock className="w-5 h-5 text-indigo-600" />, group: 'Settings & Safety' },
+      { id: 'language', to: '/settings/language', title: 'Language & Region', desc: 'English, Bengali & global languages', icon: <Globe className="w-5 h-5 text-emerald-600" />, group: 'Settings & Safety' },
+      { id: 'help', to: '/help', title: 'Help & Support', desc: 'FAQs, report a problem & inbox', icon: <HelpCircle className="w-5 h-5 text-cyan-600" />, group: 'Settings & Safety' },
+      { id: 'admin', to: '/admin', title: 'Admin Panel', desc: 'Manage users, badges, ads & reports', icon: <Shield className="w-5 h-5 text-rose-600" />, group: 'Settings & Safety', adminOnly: true },
     ],
     []
   );
@@ -110,10 +102,10 @@ export function MenuHubView({
     const q = query.trim().toLowerCase();
     return entries
       .map((item) => {
-        const flag = item.to !== '/admin' ? flagByRoute.get(item.to) : undefined;
+        const flag = item.featureKey ? getFlag(item.featureKey) : undefined;
         return {
           ...item,
-          title: flag?.name && item.title !== 'Verified Badge' && item.title !== 'Security & Privacy Checkup' ? flag.name : item.title,
+          title: flag?.name?.trim() ? flag.name : item.title,
           comingSoon: flag?.status === 'coming_soon',
           _hidden:
             Boolean(flag) &&
@@ -133,7 +125,7 @@ export function MenuHubView({
           item.group.toLowerCase().includes(q)
         );
       });
-  }, [entries, flagByRoute, isAdmin, currentUser.isVerified, query]);
+  }, [entries, getFlag, isAdmin, currentUser.isVerified, query]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, MenuEntry[]>();
@@ -193,7 +185,7 @@ export function MenuHubView({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {items.map((item) => (
                 <Link
-                  key={`${item.group}-${item.title}`}
+                  key={item.id}
                   to={item.to}
                   className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-3.5 flex items-start gap-3 hover:border-[#0866FF]/45 transition-colors text-left"
                 >
