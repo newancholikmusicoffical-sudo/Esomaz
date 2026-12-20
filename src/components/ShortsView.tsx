@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import {
   Copy,
+  Copyright,
   Eye,
   Film,
   Heart,
@@ -44,6 +45,7 @@ import { extractYouTubeId, formatRelativeTime, sortByNewest } from '../utils';
 import { Modal, UserAvatar, UserBadges } from './SharedUI';
 import { SponsoredAdSlot } from './SponsoredAdSlot';
 import { VideoAdOverlay } from './VideoAdOverlay';
+import { CopyrightReportModal } from './CopyrightReportModal';
 
 export function ShortsView({
   shorts,
@@ -74,6 +76,7 @@ export function ShortsView({
   const [uploading, setUploading] = useState(false);
   const [muted, setMuted] = useState(true);
   const [activeCommentShort, setActiveCommentShort] = useState<ShortItem | null>(null);
+  const [copyrightShort, setCopyrightShort] = useState<ShortItem | null>(null);
 
   const handleUploadShort = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -200,6 +203,7 @@ export function ShortsView({
                   muted={muted}
                   onToggleMute={() => setMuted((m) => !m)}
                   onOpenComments={() => setActiveCommentShort(short)}
+                  onReportCopyright={() => setCopyrightShort(short)}
                   onOpenProfile={onOpenProfile}
                   onToast={onToast}
                 />
@@ -308,6 +312,26 @@ export function ShortsView({
         onClose={() => setActiveCommentShort(null)}
         onToast={onToast}
       />
+
+      {/* Copyright Infringement Modal */}
+      <CopyrightReportModal
+        open={Boolean(copyrightShort)}
+        onClose={() => setCopyrightShort(null)}
+        currentUser={currentUser}
+        onToast={onToast}
+        target={
+          copyrightShort
+            ? {
+                contentType: 'short',
+                contentId: copyrightShort.id,
+                targetUserId: copyrightShort.authorId,
+                targetUserName: copyrightShort.authorName,
+                contentTitle: copyrightShort.title || 'Short video',
+                contentPreviewURL: copyrightShort.videoURL,
+              }
+            : null
+        }
+      />
     </div>
   );
 }
@@ -367,6 +391,7 @@ function ShortCard({
   muted,
   onToggleMute,
   onOpenComments,
+  onReportCopyright,
   onOpenProfile,
   onToast,
 }: {
@@ -381,6 +406,7 @@ function ShortCard({
   muted: boolean;
   onToggleMute: () => void;
   onOpenComments: () => void;
+  onReportCopyright: () => void;
   onOpenProfile: (uid: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
@@ -587,6 +613,21 @@ function ShortCard({
                 </div>
                 <span className="text-[11px] font-mono-num">{short.shareCount || 0}</span>
               </button>
+
+              {short.authorId !== currentUser.uid && (
+                <button
+                  type="button"
+                  onClick={onReportCopyright}
+                  title="Report Copyright Infringement"
+                  aria-label="Report Copyright Infringement"
+                  className="flex flex-col items-center gap-0.5 cursor-pointer"
+                >
+                  <div className="w-10 h-10 rounded-full bg-black/50 hover:bg-amber-600/80 flex items-center justify-center">
+                    <Copyright className="w-4 h-4" />
+                  </div>
+                  <span className="text-[10px]">Claim</span>
+                </button>
+              )}
             </div>
           </div>
         </>

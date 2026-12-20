@@ -21,12 +21,62 @@ export type NavTab =
   | 'menu'
   | 'search';
 
+export type VisibilityScope = 'public' | 'friends' | 'only_me';
+export type PublicCommentScope = 'public' | 'friends' | 'mentioned';
+
+export interface ConnectionVisibilitySettings {
+  followers?: VisibilityScope;
+  following?: VisibilityScope;
+  friends?: VisibilityScope;
+}
+
+export interface PublicContentSettings {
+  whoCanFollow?: 'public' | 'friends';
+  publicPostComments?: PublicCommentScope;
+  publicPostNotifications?: 'public' | 'friends';
+  publicProfileInfo?: VisibilityScope;
+}
+
+export interface AccountsCenterSession {
+  id: string;
+  device: string;
+  location: string;
+  lastActive: string;
+  current?: boolean;
+}
+
+export interface AccountsCenterPaymentMethod {
+  id: 'bkash' | 'nagad' | 'rocket' | 'upay' | 'card' | 'bank';
+  label: string;
+  connected: boolean;
+  accountHint?: string;
+}
+
+export interface AccountsCenterSettings {
+  crossAccountLogin?: boolean;
+  connectedStorySharing?: boolean;
+  connectedPageSync?: boolean;
+  identityConfirmed?: boolean;
+  memorializationPreference?: 'legacy_contact' | 'delete_after_passing' | 'none';
+  legacyContactName?: string;
+  passkeyStatus?: 'not_configured' | 'active';
+  adTopics?: string[];
+  adPersonalization?: boolean;
+  recentAdvertisersOptOut?: boolean;
+  appPermissions?: Record<string, boolean>;
+  paymentMethods?: AccountsCenterPaymentMethod[];
+  sessions?: AccountsCenterSession[];
+}
+
 export interface UserSettings {
   darkMode?: 'light' | 'dark' | 'system';
   language?: LanguageCode;
   defaultPrivacy?: 'public' | 'friends' | 'only_me';
   friendRequestAudience?: 'everyone' | 'friends_of_friends';
   friendsListPrivacy?: 'public' | 'friends' | 'only_me';
+  connectionVisibility?: ConnectionVisibilitySettings;
+  publicContent?: PublicContentSettings;
+  accountsCenter?: AccountsCenterSettings;
   showOnlineStatus?: boolean;
   hideReactionCounts?: boolean;
   twoFactorEnabled?: boolean;
@@ -95,6 +145,11 @@ export interface UserProfile {
   friendsCount?: number;
   isOnline?: boolean;
   lastSeen?: unknown;
+  settings?: Pick<UserSettings, 'connectionVisibility' | 'publicContent'>;
+  copyrightStrikesCount?: number;
+  twoFactorEnabled?: boolean;
+  passkeyStatus?: 'not_configured' | 'active';
+  accountStatus?: 'active' | 'deactivated' | 'deletion_requested';
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -149,6 +204,7 @@ export interface PostItem {
   reactionCounts?: Partial<Record<ReactionType, number>>;
   isAnnouncement?: boolean;
   isShort?: boolean;
+  commentControl?: '' | PublicCommentScope;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -216,6 +272,7 @@ export interface PageItem {
   creatorId: string;
   creatorName: string;
   admins: string[];
+  editors?: string[];
   moderators: string[];
   followersCount?: number;
   isVerified?: boolean;
@@ -672,7 +729,11 @@ export type AdminModuleId =
   | 'storage'
   | 'security'
   | 'audit'
-  | 'analytics';
+  | 'analytics'
+  | 'pageAccess'
+  | 'privacyControls'
+  | 'accountsSecurity'
+  | 'copyrightStrikes';
 
 export interface AdminRoleDefinition {
   id: string;
@@ -791,4 +852,46 @@ export interface LanguagePack {
   entries: Record<string, string>;
   updatedAt?: unknown;
 }
+
+export type CopyrightContentType = 'post' | 'image' | 'video' | 'short';
+export type CopyrightStrikeStatus =
+  | 'pending'
+  | 'strike_issued'
+  | 'content_removed'
+  | 'dismissed'
+  | 'appeal_pending'
+  | 'appeal_approved'
+  | 'appeal_rejected';
+
+export interface CopyrightStrike {
+  id: string;
+  reporterId: string;
+  reporterName: string;
+  targetUserId: string;
+  targetUserName: string;
+  contentType: CopyrightContentType;
+  contentId: string;
+  contentPreviewURL?: string;
+  contentTitle?: string;
+  originalProofUrl: string;
+  reason: string;
+  declarationAccepted: boolean;
+  status: CopyrightStrikeStatus;
+  appealText?: string;
+  adminNote?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PrivacyDefaultsConfig {
+  followersVisibility: VisibilityScope;
+  followingVisibility: VisibilityScope;
+  friendsVisibility: VisibilityScope;
+  whoCanFollow: 'public' | 'friends';
+  publicPostComments: PublicCommentScope;
+  publicPostNotifications: 'public' | 'friends';
+  publicProfileInfo: VisibilityScope;
+  updatedAt?: unknown;
+}
+
 

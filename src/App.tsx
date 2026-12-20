@@ -241,6 +241,7 @@ function PagesOrGroupsRoute({
   pages,
   groups,
   posts,
+  friendships,
   isAdmin,
   onOpenProfile,
   onToast,
@@ -251,6 +252,7 @@ function PagesOrGroupsRoute({
   pages: PageItem[];
   groups: GroupItem[];
   posts: PostItem[];
+  friendships: FriendshipItem[];
   isAdmin: boolean;
   onOpenProfile: (uid: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
@@ -277,6 +279,7 @@ function PagesOrGroupsRoute({
       pages={pages}
       groups={groups}
       posts={posts}
+      friendships={friendships}
       isAdmin={isAdmin}
       onOpenProfile={onOpenProfile}
       onToast={onToast}
@@ -1492,6 +1495,7 @@ function AppContent() {
                   adNetworksConfig={adNetworksConfig}
                   adRevenueConfig={adRevenueConfig}
                   friendIds={friendIds}
+                  friendships={friendships}
                   followingIds={followingIds}
                   blockedIds={blockedIds}
                   savedIds={savedIds}
@@ -1651,6 +1655,7 @@ function AppContent() {
                   pages={pages}
                   groups={groups}
                   posts={posts}
+                  friendships={friendships}
                   isAdmin={isAdmin}
                   onOpenProfile={handleOpenProfile}
                   onToast={onToast}
@@ -1667,6 +1672,7 @@ function AppContent() {
                   pages={pages}
                   groups={groups}
                   posts={posts}
+                  friendships={friendships}
                   isAdmin={isAdmin}
                   onOpenProfile={handleOpenProfile}
                   onToast={onToast}
@@ -1684,6 +1690,7 @@ function AppContent() {
                   pages={pages}
                   groups={groups}
                   posts={posts}
+                  friendships={friendships}
                   isAdmin={isAdmin}
                   onOpenProfile={handleOpenProfile}
                   onToast={onToast}
@@ -1700,6 +1707,7 @@ function AppContent() {
                   pages={pages}
                   groups={groups}
                   posts={posts}
+                  friendships={friendships}
                   isAdmin={isAdmin}
                   onOpenProfile={handleOpenProfile}
                   onToast={onToast}
@@ -2108,6 +2116,7 @@ function AppContent() {
             post={sharedPostPreview}
             currentUser={currentUser}
             allUsers={allUsers}
+            friendships={friendships}
             isAdmin={isAdmin}
             isSaved={savedIds.has(sharedPostPreview.id)}
             hideReactionCounts={privateInfo?.settings?.hideReactionCounts}

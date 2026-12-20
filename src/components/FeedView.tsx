@@ -45,6 +45,7 @@ import {
   AdCampaign,
   AdNetworksConfig,
   AdRevenueConfig,
+  FriendshipItem,
   PostItem,
   ShortItem,
   StoryItem,
@@ -84,6 +85,7 @@ export function FeedView({
   adNetworksConfig,
   adRevenueConfig,
   friendIds,
+  friendships = [],
   followingIds,
   blockedIds,
   savedIds,
@@ -107,6 +109,7 @@ export function FeedView({
   adNetworksConfig?: AdNetworksConfig | null;
   adRevenueConfig?: AdRevenueConfig | null;
   friendIds: Set<string>;
+  friendships?: FriendshipItem[];
   followingIds?: Set<string>;
   blockedIds: Set<string>;
   savedIds: Set<string>;
@@ -1082,6 +1085,7 @@ export function FeedView({
                   post={post}
                   currentUser={currentUser}
                   allUsers={allUsers}
+                  friendships={friendships}
                   isAdmin={isAdmin}
                   hideReactionCounts={hideReactionCounts}
                   moderationBadWords={moderationBadWords}

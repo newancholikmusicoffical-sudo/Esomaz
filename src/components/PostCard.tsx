@@ -16,6 +16,7 @@ import {
   Bookmark,
   Check,
   Copy,
+  Copyright,
   ExternalLink,
   Eye,
   Flag,
@@ -41,9 +42,11 @@ import {
   AdCampaign,
   AdNetworksConfig,
   AdRevenueConfig,
+  FriendshipItem,
   PostComment,
   PostItem,
   PostReaction,
+  PublicCommentScope,
   ReactionType,
   UserProfile,
 } from '../types';
@@ -62,11 +65,13 @@ import {
 } from '../utils';
 import { Modal, UserAvatar, UserBadges, VerifiedBadge } from './SharedUI';
 import { VideoAdOverlay } from './VideoAdOverlay';
+import { CopyrightReportModal } from './CopyrightReportModal';
 
 interface PostCardProps {
   post: PostItem;
   currentUser: UserProfile;
   allUsers: UserProfile[];
+  friendships?: FriendshipItem[];
   isAdmin: boolean;
   hideReactionCounts?: boolean;
   moderationBadWords?: string[];
@@ -86,6 +91,7 @@ export function PostCard({
   post,
   currentUser,
   allUsers,
+  friendships = [],
   isAdmin,
   hideReactionCounts,
   moderationBadWords = [],
@@ -127,6 +133,8 @@ export function PostCard({
   // Report modal
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportReason, setReportReason] = useState('');
+  const [copyrightOpen, setCopyrightOpen] = useState(false);
+  const [commentCtrlOpen, setCommentCtrlOpen] = useState(false);
 
   const viewTrackedRef = useRef(false);
   const longPressTimer = useRef<number | null>(null);
@@ -169,6 +177,70 @@ export function PostCard({
   const isAuthorVerified = Boolean(post.authorVerified || authorProfile?.isVerified);
   const isAuthorMonetized = authorProfile?.monetizationStatus === 'approved';
   const canModify = post.authorId === currentUser.uid || isAdmin;
+
+  const isFriendWithAuthor = React.useMemo(
+    () =>
+      friendships.some(
+        (f) =>
+          f.status === 'accepted' &&
+          f.users.includes(currentUser.uid) &&
+          f.users.includes(post.authorId)
+      ),
+    [friendships, currentUser.uid, post.authorId]
+  );
+
+  const effectiveCommentControl: PublicCommentScope =
+    post.commentControl ||
+    authorProfile?.settings?.publicContent?.publicPostComments ||
+    'public';
+
+  const canCommentOnPost = React.useMemo(() => {
+    if (post.authorId === currentUser.uid || isAdmin) return true;
+    if (effectiveCommentControl === 'public') return true;
+    if (effectiveCommentControl === 'friends') return isFriendWithAuthor;
+    if (effectiveCommentControl === 'mentioned') {
+      const mentionedIds = post.mentionedUserIds || [];
+      if (mentionedIds.includes(currentUser.uid)) return true;
+      const lowerText = (post.text || '').toLowerCase();
+      return (
+        lowerText.includes(`@${currentUser.displayName.toLowerCase()}`) ||
+        Boolean(
+          currentUser.username && lowerText.includes(`@${currentUser.username.toLowerCase()}`)
+        )
+      );
+    }
+    return true;
+  }, [
+    post.authorId,
+    post.mentionedUserIds,
+    post.text,
+    currentUser.uid,
+    currentUser.displayName,
+    currentUser.username,
+    isAdmin,
+    effectiveCommentControl,
+    isFriendWithAuthor,
+  ]);
+
+  const handleUpdateCommentControl = async (scope: PublicCommentScope) => {
+    try {
+      await updateDoc(doc(db, 'posts', post.id), {
+        commentControl: scope,
+        updatedAt: serverTimestamp(),
+      });
+      setCommentCtrlOpen(false);
+      onToast(
+        'success',
+        scope === 'public'
+          ? 'Anyone can now comment on this post.'
+          : scope === 'friends'
+          ? 'Only Friends can comment on this post.'
+          : 'Only mentioned profiles & pages can comment.'
+      );
+    } catch {
+      onToast('error', 'Could not update comment control.');
+    }
+  };
 
   // Listen to current user's reaction on this post
   useEffect(() => {
@@ -679,6 +751,19 @@ export function PostCard({
               {canModify && (
                 <button
                   type="button"
+                  onClick={() => {
+                    setCommentCtrlOpen(true);
+                    setMenuOpen(false);
+                  }}
+                  className="w-full px-3.5 py-2 text-left text-sm flex items-center gap-2.5 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>Who can comment?</span>
+                </button>
+              )}
+              {canModify && (
+                <button
+                  type="button"
                   onClick={handleDeletePost}
                   className="w-full px-3.5 py-2 text-left text-sm flex items-center gap-2.5 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-600"
                 >
@@ -688,6 +773,17 @@ export function PostCard({
               )}
               {post.authorId !== currentUser.uid && (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCopyrightOpen(true);
+                      setMenuOpen(false);
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-sm flex items-center gap-2.5 hover:bg-amber-50 dark:hover:bg-amber-950/30 text-amber-700 dark:text-amber-300"
+                  >
+                    <Copyright className="w-4 h-4" />
+                    <span>Report Copyright Infringement</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1021,24 +1117,35 @@ export function PostCard({
             </div>
           )}
 
-          <form onSubmit={handleAddComment} className="flex items-center gap-2">
-            <UserAvatar src={currentUser.photoURL} name={currentUser.displayName} size={32} />
-            <input
-              type="text"
-              value={commentText}
-              onChange={(e) => setCommentText(e.target.value)}
-              placeholder={replyTo ? 'Write a reply...' : 'Write a comment...'}
-              className="flex-1 h-10 px-3.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:border-[#0866FF]"
-            />
-            <button
-              type="submit"
-              disabled={commentSending || !commentText.trim()}
-              className="min-h-[40px] min-w-[40px] rounded-full bg-[#0866FF] text-white flex items-center justify-center disabled:opacity-50 cursor-pointer"
-              aria-label="Send comment"
-            >
-              <Send className="w-4 h-4" />
-            </button>
-          </form>
+          {canCommentOnPost ? (
+            <form onSubmit={handleAddComment} className="flex items-center gap-2">
+              <UserAvatar src={currentUser.photoURL} name={currentUser.displayName} size={32} />
+              <input
+                type="text"
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                placeholder={replyTo ? 'Write a reply...' : 'Write a comment...'}
+                className="flex-1 h-10 px-3.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:border-[#0866FF]"
+              />
+              <button
+                type="submit"
+                disabled={commentSending || !commentText.trim()}
+                className="min-h-[40px] min-w-[40px] rounded-full bg-[#0866FF] text-white flex items-center justify-center disabled:opacity-50 cursor-pointer"
+                aria-label="Send comment"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          ) : (
+            <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-xs text-slate-600 dark:text-slate-300">
+              <Lock className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+              <span>
+                {effectiveCommentControl === 'friends'
+                  ? 'Only Friends of the author can comment on this post.'
+                  : 'Only profiles and Pages mentioned in this post can comment.'}
+              </span>
+            </div>
+          )}
 
           {rootComments.length === 0 ? (
             <p className="text-xs text-slate-400 text-center py-2">
@@ -1284,6 +1391,77 @@ export function PostCard({
           </button>
         </form>
       </Modal>
+
+      {/* Per-Post Comment Control Modal */}
+      <Modal
+        open={commentCtrlOpen}
+        onClose={() => setCommentCtrlOpen(false)}
+        title="Who can comment on your post?"
+        maxWidth="max-w-sm"
+      >
+        <div className="space-y-2 text-xs">
+          {[
+            {
+              id: 'public' as PublicCommentScope,
+              title: 'Public',
+              desc: 'Anyone on the platform can comment.',
+            },
+            {
+              id: 'friends' as PublicCommentScope,
+              title: 'Friends',
+              desc: 'Only your accepted Friends can comment.',
+            },
+            {
+              id: 'mentioned' as PublicCommentScope,
+              title: 'Profiles and Pages you mention',
+              desc: 'Only people or Pages mentioned with @ in this post can comment.',
+            },
+          ].map((opt) => {
+            const active = effectiveCommentControl === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => void handleUpdateCommentControl(opt.id)}
+                className={`w-full p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                  active
+                    ? 'border-[#0866FF] bg-[#0866FF]/10'
+                    : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <div className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
+                  <span>{opt.title}</span>
+                  {active && <Check className="w-4 h-4 text-[#0866FF]" />}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</p>
+              </button>
+            );
+          })}
+        </div>
+      </Modal>
+
+      {/* Copyright Infringement Report Modal */}
+      <CopyrightReportModal
+        open={copyrightOpen}
+        onClose={() => setCopyrightOpen(false)}
+        currentUser={currentUser}
+        onToast={onToast}
+        target={{
+          contentType:
+            post.mediaType === 'short'
+              ? 'short'
+              : post.mediaType === 'video'
+              ? 'video'
+              : post.mediaType === 'image'
+              ? 'image'
+              : 'post',
+          contentId: post.id,
+          targetUserId: post.authorId,
+          targetUserName: post.authorName,
+          contentTitle: post.text || `${post.mediaType} post`,
+          contentPreviewURL: post.mediaURL || post.mediaURLs?.[0] || '',
+        }}
+      />
     </article>
   );
 }

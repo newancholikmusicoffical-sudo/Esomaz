@@ -34,6 +34,11 @@
         "friendsCount": { "type": "number" },
         "isOnline": { "type": "boolean" },
         "lastSeen": { "type": "string", "format": "date-time" },
+        "settings": { "type": "object" },
+        "copyrightStrikesCount": { "type": "number" },
+        "twoFactorEnabled": { "type": "boolean" },
+        "passkeyStatus": { "type": "string", "enum": ["not_configured", "active"] },
+        "accountStatus": { "type": "string", "enum": ["active", "deactivated", "deletion_requested"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -88,6 +93,7 @@
         "reactionCounts": { "type": "object" },
         "isAnnouncement": { "type": "boolean" },
         "isShort": { "type": "boolean" },
+        "commentControl": { "type": "string", "enum": ["", "public", "friends", "mentioned"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -175,6 +181,7 @@
         "creatorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "creatorName": { "type": "string", "maxLength": 100 },
         "admins": { "type": "array" },
+        "editors": { "type": "array" },
         "moderators": { "type": "array" },
         "followersCount": { "type": "number" },
         "isVerified": { "type": "boolean" },
@@ -711,6 +718,30 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["code", "name", "nativeName", "enabled", "entries", "updatedAt"]
+    },
+    "CopyrightStrike": {
+      "title": "CopyrightStrike",
+      "description": "Copyright infringement claim and strike record",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "maxLength": 128 },
+        "reporterName": { "type": "string", "maxLength": 100 },
+        "targetUserId": { "type": "string", "maxLength": 128 },
+        "targetUserName": { "type": "string", "maxLength": 100 },
+        "contentType": { "type": "string", "enum": ["post", "image", "video", "short"] },
+        "contentId": { "type": "string", "maxLength": 128 },
+        "contentPreviewURL": { "type": "string", "maxLength": 350000 },
+        "contentTitle": { "type": "string", "maxLength": 300 },
+        "originalProofUrl": { "type": "string", "maxLength": 2000 },
+        "reason": { "type": "string", "maxLength": 2000 },
+        "declarationAccepted": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["pending", "strike_issued", "content_removed", "dismissed", "appeal_pending", "appeal_approved", "appeal_rejected"] },
+        "appealText": { "type": "string", "maxLength": 2000 },
+        "adminNote": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "reporterName", "targetUserId", "targetUserName", "contentType", "contentId", "originalProofUrl", "reason", "declarationAccepted", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -877,6 +908,10 @@
     "/languages/{langCode}": {
       "schema": { "$ref": "#/entities/LanguagePack" },
       "description": "Editable language packs and overrides"
+    },
+    "/copyrightStrikes/{strikeId}": {
+      "schema": { "$ref": "#/entities/CopyrightStrike" },
+      "description": "Copyright infringement claims, strikes, and appeals"
     }
   }
 }

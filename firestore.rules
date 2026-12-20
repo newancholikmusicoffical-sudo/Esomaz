@@ -73,7 +73,8 @@ service cloud.firestore {
           'linkedAccounts', 'emailNote', 'role', 'isVerified', 'badgeType', 'verificationStatus',
           'isModerator', 'isAdmin', 'isPopular', 'isBanned', 'isProfileLocked',
           'monetizationStatus', 'totalViews', 'followersCount', 'followingCount',
-          'friendsCount', 'isOnline', 'lastSeen', 'createdAt', 'updatedAt'
+          'friendsCount', 'isOnline', 'lastSeen', 'settings', 'copyrightStrikesCount',
+          'twoFactorEnabled', 'passkeyStatus', 'accountStatus', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && isNonEmptyStr(data.displayName, 100)
@@ -104,6 +105,11 @@ service cloud.firestore {
         && (!('friendsCount' in data) || isNonNegNum(data.friendsCount))
         && (!('isOnline' in data) || data.isOnline is bool)
         && (!('lastSeen' in data) || data.lastSeen == null || data.lastSeen is timestamp)
+        && (!('settings' in data) || data.settings == null || data.settings is map)
+        && (!('copyrightStrikesCount' in data) || isNonNegNum(data.copyrightStrikesCount))
+        && (!('twoFactorEnabled' in data) || data.twoFactorEnabled is bool)
+        && (!('passkeyStatus' in data) || data.passkeyStatus in ['not_configured', 'active'])
+        && (!('accountStatus' in data) || data.accountStatus in ['active', 'deactivated', 'deletion_requested'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -136,7 +142,12 @@ service cloud.firestore {
         && (!changed.hasAny(['followingCount']) || isNonNegNum(data.followingCount))
         && (!changed.hasAny(['friendsCount']) || isNonNegNum(data.friendsCount))
         && (!changed.hasAny(['isOnline']) || data.isOnline is bool)
-        && (!changed.hasAny(['lastSeen']) || data.lastSeen == null || data.lastSeen is timestamp);
+        && (!changed.hasAny(['lastSeen']) || data.lastSeen == null || data.lastSeen is timestamp)
+        && (!changed.hasAny(['settings']) || data.settings == null || data.settings is map)
+        && (!changed.hasAny(['copyrightStrikesCount']) || isNonNegNum(data.copyrightStrikesCount))
+        && (!changed.hasAny(['twoFactorEnabled']) || data.twoFactorEnabled is bool)
+        && (!changed.hasAny(['passkeyStatus']) || data.passkeyStatus in ['not_configured', 'active'])
+        && (!changed.hasAny(['accountStatus']) || data.accountStatus in ['active', 'deactivated', 'deletion_requested']);
     }
 
     function isValidUserPrivate(data) {
@@ -199,7 +210,8 @@ service cloud.firestore {
             'displayName', 'nameLower', 'username', 'photoURL', 'coverURL',
             'bio', 'work', 'education', 'currentCity', 'relationshipStatus',
             'linkedAccounts', 'isProfileLocked', 'isOnline', 'lastSeen',
-            'followingCount', 'verificationStatus', 'updatedAt'
+            'followingCount', 'verificationStatus', 'settings',
+            'twoFactorEnabled', 'passkeyStatus', 'accountStatus', 'updatedAt'
           ]) && (
             !incoming().diff(existing()).affectedKeys().hasAny(['verificationStatus'])
             || (
@@ -256,7 +268,7 @@ service cloud.firestore {
           'isBrandedContent', 'brandName', 'mentionedUserIds',
           'communityId', 'communityType', 'communityName', 'sharedPost',
           'likesCount', 'commentsCount', 'shareCount', 'viewsCount',
-          'reactionCounts', 'isAnnouncement', 'isShort', 'createdAt', 'updatedAt'
+          'reactionCounts', 'isAnnouncement', 'isShort', 'commentControl', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.authorId)
         && isNonEmptyStr(data.authorName, 100)
@@ -285,6 +297,7 @@ service cloud.firestore {
         && (!('reactionCounts' in data) || data.reactionCounts is map)
         && (!('isAnnouncement' in data) || data.isAnnouncement is bool)
         && (!('isShort' in data) || data.isShort is bool)
+        && (!('commentControl' in data) || data.commentControl in ['', 'public', 'friends', 'mentioned'])
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -335,7 +348,7 @@ service cloud.firestore {
           isAdmin()
           || (existing().authorId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
             'text', 'mediaURL', 'mediaType', 'mediaURLs', 'privacy', 'feeling', 'bgColor',
-            'linkUrl', 'linkType', 'isBrandedContent', 'brandName', 'mentionedUserIds', 'updatedAt'
+            'linkUrl', 'linkType', 'isBrandedContent', 'brandName', 'mentionedUserIds', 'commentControl', 'updatedAt'
           ]))
           || incoming().diff(existing()).affectedKeys().hasOnly([
             'likesCount', 'commentsCount', 'shareCount', 'viewsCount', 'reactionCounts', 'updatedAt'
@@ -490,7 +503,7 @@ service cloud.firestore {
       return data.keys().hasAll(['name', 'category', 'creatorId', 'creatorName', 'admins', 'moderators', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'name', 'category', 'description', 'profileImage', 'coverImage',
-          'creatorId', 'creatorName', 'admins', 'moderators', 'followersCount',
+          'creatorId', 'creatorName', 'admins', 'editors', 'moderators', 'followersCount',
           'isVerified', 'badgeType', 'verificationStatus', 'monetizationStatus', 'createdAt', 'updatedAt'
         ])
         && isNonEmptyStr(data.name, 120)
@@ -501,6 +514,7 @@ service cloud.firestore {
         && isValidId(data.creatorId)
         && isNonEmptyStr(data.creatorName, 100)
         && data.admins is list && data.admins.size() <= 20 && (data.admins.size() == 0 || data.admins[0] is string)
+        && (!('editors' in data) || (data.editors is list && data.editors.size() <= 30 && (data.editors.size() == 0 || data.editors[0] is string)))
         && data.moderators is list && data.moderators.size() <= 30 && (data.moderators.size() == 0 || data.moderators[0] is string)
         && (!('followersCount' in data) || isNonNegNum(data.followersCount))
         && (!('isVerified' in data) || data.isVerified is bool)
@@ -525,17 +539,23 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
       allow update: if isSignedIn() && isValidId(pageId)
         && isValidPage(incoming())
-        && incoming().creatorId == existing().creatorId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           isAdmin()
-          || ((existing().creatorId == request.auth.uid || request.auth.uid in existing().admins)
+          || (existing().creatorId == request.auth.uid
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'name', 'category', 'description', 'profileImage', 'coverImage',
-                'admins', 'moderators', 'updatedAt'
+                'creatorId', 'creatorName', 'admins', 'editors', 'moderators', 'updatedAt'
               ]))
-          || incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt'])
+          || (request.auth.uid in existing().admins
+              && incoming().creatorId == existing().creatorId
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'category', 'description', 'profileImage', 'coverImage',
+                'admins', 'editors', 'moderators', 'updatedAt'
+              ]))
+          || (incoming().creatorId == existing().creatorId
+              && incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt']))
         );
       allow delete: if isSignedIn() && isValidId(pageId) && (existing().creatorId == request.auth.uid || isAdmin());
     }
@@ -603,8 +623,8 @@ service cloud.firestore {
     }
 
     match /friendships/{friendshipId} {
-      allow get: if isSignedIn() && isValidId(friendshipId) && (request.auth.uid in existing().users || isAdmin());
-      allow list: if isSignedIn() && (request.auth.uid in existing().users || isAdmin());
+      allow get: if isSignedIn() && isValidId(friendshipId) && (existing().status == 'accepted' || request.auth.uid in existing().users || isAdmin());
+      allow list: if isSignedIn() && (existing().status == 'accepted' || request.auth.uid in existing().users || isAdmin());
       allow create: if isSignedIn() && isValidId(friendshipId)
         && isValidFriendship(incoming())
         && incoming().requesterId == request.auth.uid
@@ -690,11 +710,16 @@ service cloud.firestore {
     }
 
     match /chats/{chatId} {
-      allow get: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().participants;
+      allow get: if isSignedIn() && isValidId(chatId)
+        && (
+          (resource == null && request.auth.uid in chatId.split('_'))
+          || (resource != null && request.auth.uid in existing().participants)
+        );
       allow list: if isSignedIn() && request.auth.uid in existing().participants;
       allow create: if isSignedIn() && isValidId(chatId)
         && isValidChatThread(incoming())
         && request.auth.uid in incoming().participants
+        && request.auth.uid in chatId.split('_')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isSignedIn() && isValidId(chatId)
@@ -707,10 +732,17 @@ service cloud.firestore {
 
       match /messages/{messageId} {
         allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId)
+          && exists(/databases/$(database)/documents/chats/$(chatId))
           && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
         allow list: if isSignedIn() && isValidId(chatId)
-          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+          && (
+            (exists(/databases/$(database)/documents/chats/$(chatId))
+              && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants)
+            || (!exists(/databases/$(database)/documents/chats/$(chatId))
+              && request.auth.uid in chatId.split('_'))
+          );
         allow create: if isSignedIn() && isValidId(chatId) && isValidId(messageId)
+          && exists(/databases/$(database)/documents/chats/$(chatId))
           && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants
           && isValidChatMessage(incoming())
           && incoming().chatId == chatId
@@ -1459,6 +1491,75 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update, delete: if isAdmin() && isValidId(blockId);
     }
+    // =========================================================
+    // COPYRIGHT STRIKES & CLAIMS
+    // =========================================================
+    function isValidCopyrightStrike(data) {
+      return data.keys().hasAll([
+          'reporterId', 'reporterName', 'targetUserId', 'targetUserName',
+          'contentType', 'contentId', 'originalProofUrl', 'reason',
+          'declarationAccepted', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'reporterId', 'reporterName', 'targetUserId', 'targetUserName',
+          'contentType', 'contentId', 'contentPreviewURL', 'contentTitle',
+          'originalProofUrl', 'reason', 'declarationAccepted', 'status',
+          'appealText', 'adminNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.reporterId)
+        && isNonEmptyStr(data.reporterName, 100)
+        && isValidId(data.targetUserId)
+        && isNonEmptyStr(data.targetUserName, 100)
+        && data.contentType in ['post', 'image', 'video', 'short']
+        && isValidId(data.contentId)
+        && (!('contentPreviewURL' in data) || isOptStr(data.contentPreviewURL, 350000))
+        && (!('contentTitle' in data) || isOptStr(data.contentTitle, 300))
+        && isNonEmptyStr(data.originalProofUrl, 2000)
+        && isNonEmptyStr(data.reason, 2000)
+        && data.declarationAccepted is bool
+        && data.status in ['pending', 'strike_issued', 'content_removed', 'dismissed', 'appeal_pending', 'appeal_approved', 'appeal_rejected']
+        && (!('appealText' in data) || isOptStr(data.appealText, 2000))
+        && (!('adminNote' in data) || isOptStr(data.adminNote, 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /copyrightStrikes/{strikeId} {
+      allow get: if isSignedIn() && isValidId(strikeId) && (
+        existing().reporterId == request.auth.uid
+        || existing().targetUserId == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().reporterId == request.auth.uid
+        || existing().targetUserId == request.auth.uid
+        || isAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(strikeId)
+        && isValidCopyrightStrike(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().declarationAccepted == true
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(strikeId)
+        && isValidCopyrightStrike(incoming())
+        && incoming().reporterId == existing().reporterId
+        && incoming().targetUserId == existing().targetUserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            existing().targetUserId == request.auth.uid
+            && existing().status in ['strike_issued', 'content_removed']
+            && incoming().status == 'appeal_pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['appealText', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(strikeId);
+    }
+
   }
 }
 

@@ -19,6 +19,7 @@ import {
   Clock,
   Coins,
   Compass,
+  Copyright,
   ExternalLink,
   Eye,
   Film,
@@ -50,6 +51,8 @@ import {
 import { db, deleteMediaBatch, deleteMediaByUrl, handleFirestoreError, OperationType, uploadMediaFile, validateMediaFile } from '../firebase';
 import {
   AdminRevenueEntry,
+  CopyrightContentType,
+  CopyrightStrike,
   GroupItem,
   MonetizationApplication,
   MonetizationConfig,
@@ -62,8 +65,9 @@ import {
   VerificationRequest,
   WithdrawalRequest,
 } from '../types';
-import { sortByNewest } from '../utils';
+import { formatRelativeTime, sortByNewest } from '../utils';
 import { CategoryVerifiedBadge, Modal, UserAvatar, UserBadges } from './SharedUI';
+import { CopyrightReportModal, CopyrightReportTarget } from './CopyrightReportModal';
 
 export function CreatorDashboardView({
   currentUser,
@@ -90,14 +94,27 @@ export function CreatorDashboardView({
   onOpenPage: (pageId: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
-  const [section, setSection] = useState<'insights' | 'monetization' | 'verification' | 'tools' | 'guidance'>('insights');
+  const [section, setSection] = useState<'insights' | 'monetization' | 'verification' | 'tools' | 'copyright' | 'guidance'>('insights');
   const [moreInsightsOpen, setMoreInsightsOpen] = useState(false);
 
-  // Live creator monetization, withdrawals, verifications & 50/50 revenue
+  // Live creator monetization, withdrawals, verifications, 50/50 revenue & copyright strikes
   const [myApps, setMyApps] = useState<MonetizationApplication[]>([]);
   const [myWithdrawals, setMyWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [myVerifications, setMyVerifications] = useState<VerificationRequest[]>([]);
   const [myRevenue, setMyRevenue] = useState<AdminRevenueEntry[]>([]);
+  const [strikesAgainstMe, setStrikesAgainstMe] = useState<CopyrightStrike[]>([]);
+  const [myFiledStrikes, setMyFiledStrikes] = useState<CopyrightStrike[]>([]);
+
+  // Copyright Tools states
+  const [crMode, setCrMode] = useState<'pick' | 'manual'>('pick');
+  const [crType, setCrType] = useState<CopyrightContentType>('post');
+  const [crSelectedId, setCrSelectedId] = useState('');
+  const [crManualId, setCrManualId] = useState('');
+  const [crManualTargetUid, setCrManualTargetUid] = useState('');
+  const [crModalTarget, setCrModalTarget] = useState<CopyrightReportTarget | null>(null);
+  const [appealingStrike, setAppealingStrike] = useState<CopyrightStrike | null>(null);
+  const [appealText, setAppealText] = useState('');
+  const [submittingAppeal, setSubmittingAppeal] = useState(false);
 
   // Monetization application target
   const [monTargetType, setMonTargetType] = useState<'profile' | 'page'>('profile');
@@ -173,11 +190,23 @@ export function CreatorDashboardView({
       (snap) => setMyRevenue(sortByNewest(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AdminRevenueEntry, 'id'>) })))),
       (err) => handleFirestoreError(err, OperationType.LIST, 'adminRevenue')
     );
+    const u5 = onSnapshot(
+      query(collection(db, 'copyrightStrikes'), where('targetUserId', '==', currentUser.uid)),
+      (snap) => setStrikesAgainstMe(sortByNewest(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CopyrightStrike, 'id'>) })))),
+      () => undefined
+    );
+    const u6 = onSnapshot(
+      query(collection(db, 'copyrightStrikes'), where('reporterId', '==', currentUser.uid)),
+      (snap) => setMyFiledStrikes(sortByNewest(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CopyrightStrike, 'id'>) })))),
+      () => undefined
+    );
     return () => {
       u1();
       u2();
       u3();
       u4();
+      u5();
+      u6();
     };
   }, [currentUser.uid]);
 
@@ -480,6 +509,13 @@ export function CreatorDashboardView({
             { id: 'monetization', label: 'মনিটাইজেশন' },
             { id: 'verification', label: 'Verified Badge' },
             { id: 'tools', label: 'প্রয়োজনীয় টুলস' },
+            {
+              id: 'copyright',
+              label:
+                (currentUser.copyrightStrikesCount || 0) > 0
+                  ? `Copyright Tools (${currentUser.copyrightStrikesCount})`
+                  : 'Copyright Tools',
+            },
             { id: 'guidance', label: 'গাইডলাইন ও সাহায্য' },
           ].map((t) => (
             <button
@@ -1382,6 +1418,379 @@ export function CreatorDashboardView({
           )}
         </div>
       )}
+
+      {/* SECTION 4B: COPYRIGHT TOOLS & STRIKES */}
+      {section === 'copyright' && (() => {
+        const otherPosts = posts.filter((p) => p.authorId !== currentUser.uid);
+        const otherShorts = shorts.filter((s) => s.authorId !== currentUser.uid);
+        const pickableItems =
+          crType === 'short'
+            ? otherShorts.map((s) => ({
+                id: s.id,
+                label: `${s.title || 'Short video'} — ${s.authorName}`,
+                targetUserId: s.authorId,
+                targetUserName: s.authorName,
+                contentTitle: s.title || 'Short video',
+                contentPreviewURL: s.videoURL || '',
+              }))
+            : otherPosts
+                .filter((p) =>
+                  crType === 'image'
+                    ? p.mediaType === 'image'
+                    : crType === 'video'
+                    ? p.mediaType === 'video' || p.mediaType === 'short'
+                    : true
+                )
+                .map((p) => ({
+                  id: p.id,
+                  label: `${(p.text || `${crType.toUpperCase()} post`).slice(0, 60)} — ${p.authorName}`,
+                  targetUserId: p.authorId,
+                  targetUserName: p.authorName,
+                  contentTitle: (p.text || `${crType} content`).slice(0, 140),
+                  contentPreviewURL: p.mediaURL || p.mediaURLs?.[0] || '',
+                }));
+
+        const openClaimFromForm = () => {
+          if (crMode === 'pick') {
+            const chosen = pickableItems.find((i) => i.id === crSelectedId);
+            if (!chosen) {
+              onToast('error', 'Please select a post, image, video, or short to claim.');
+              return;
+            }
+            setCrModalTarget({
+              contentType: crType,
+              contentId: chosen.id,
+              targetUserId: chosen.targetUserId,
+              targetUserName: chosen.targetUserName,
+              contentTitle: chosen.contentTitle,
+              contentPreviewURL: chosen.contentPreviewURL,
+            });
+            return;
+          }
+          if (!crManualId.trim()) {
+            onToast('error', 'Please enter the content ID you want to report.');
+            return;
+          }
+          const matchedUser = allUsers.find((u) => u.uid === crManualTargetUid.trim());
+          setCrModalTarget({
+            contentType: crType,
+            contentId: crManualId.trim(),
+            targetUserId: matchedUser?.uid || crManualTargetUid.trim() || 'unknown',
+            targetUserName: matchedUser?.displayName || 'Unknown Creator',
+            contentTitle: `Reported ${crType} (${crManualId.trim()})`,
+          });
+        };
+
+        const handleAppealSubmit = async (e: React.FormEvent) => {
+          e.preventDefault();
+          if (!appealingStrike || !appealText.trim() || submittingAppeal) return;
+          setSubmittingAppeal(true);
+          try {
+            await updateDoc(doc(db, 'copyrightStrikes', appealingStrike.id), {
+              appealText: appealText.trim().slice(0, 2000),
+              status: 'appeal_pending',
+              updatedAt: serverTimestamp(),
+            });
+            onToast('success', 'Appeal submitted. Admins will review it shortly.');
+            setAppealingStrike(null);
+            setAppealText('');
+          } catch {
+            onToast('error', 'Could not submit appeal. Please try again.');
+          } finally {
+            setSubmittingAppeal(false);
+          }
+        };
+
+        const statusBadgeClass = (status: CopyrightStrike['status']) => {
+          if (status === 'strike_issued' || status === 'content_removed' || status === 'appeal_rejected') {
+            return 'bg-rose-500/15 text-rose-600 dark:text-rose-400';
+          }
+          if (status === 'appeal_approved' || status === 'dismissed') {
+            return 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400';
+          }
+          if (status === 'appeal_pending') {
+            return 'bg-amber-500/15 text-amber-600 dark:text-amber-400';
+          }
+          return 'bg-sky-500/15 text-sky-600 dark:text-sky-400';
+        };
+
+        const statusLabel = (status: CopyrightStrike['status']) =>
+          status.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
+
+        return (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4">
+                <div className="text-xs text-slate-500 flex items-center gap-1.5">
+                  <ShieldAlert className="w-4 h-4 text-rose-500" /> Active Strikes
+                </div>
+                <div className={`text-2xl font-bold mt-1 font-mono-num ${(currentUser.copyrightStrikesCount || 0) > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                  {currentUser.copyrightStrikesCount || 0}
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5">
+                  {(currentUser.copyrightStrikesCount || 0) >= 3
+                    ? 'High risk of suspension'
+                    : (currentUser.copyrightStrikesCount || 0) > 0
+                    ? 'Account has active strike(s)'
+                    : 'Your account is in good standing'}
+                </div>
+              </div>
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4">
+                <div className="text-xs text-slate-500 flex items-center gap-1.5">
+                  <Copyright className="w-4 h-4 text-amber-500" /> Strikes Against You
+                </div>
+                <div className="text-2xl font-bold mt-1 font-mono-num">{strikesAgainstMe.length}</div>
+              </div>
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4">
+                <div className="text-xs text-slate-500 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#0866FF]" /> Claims You Filed
+                </div>
+                <div className="text-2xl font-bold mt-1 font-mono-num">{myFiledStrikes.length}</div>
+              </div>
+            </div>
+
+            {/* Submit a Copyright Claim */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold flex items-center gap-2">
+                    <Copyright className="w-4 h-4 text-[#0866FF]" />
+                    <span>Submit a Copyright Claim</span>
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Protect your original videos, shorts, images, or posts by filing an ownership claim.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setCrMode('pick')}
+                    className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                      crMode === 'pick' ? 'bg-white dark:bg-slate-900 shadow-xs text-[#0866FF]' : 'text-slate-500'
+                    }`}
+                  >
+                    Pick Content
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCrMode('manual')}
+                    className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                      crMode === 'manual' ? 'bg-white dark:bg-slate-900 shadow-xs text-[#0866FF]' : 'text-slate-500'
+                    }`}
+                  >
+                    Enter ID
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="block font-semibold mb-1">Content Type</label>
+                  <select
+                    value={crType}
+                    onChange={(e) => {
+                      setCrType(e.target.value as CopyrightContentType);
+                      setCrSelectedId('');
+                    }}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                  >
+                    <option value="post">Post</option>
+                    <option value="image">Image</option>
+                    <option value="video">Video</option>
+                    <option value="short">Short / Reel</option>
+                  </select>
+                </div>
+
+                {crMode === 'pick' ? (
+                  <div className="sm:col-span-2">
+                    <label className="block font-semibold mb-1">Select Reported Content</label>
+                    <select
+                      value={crSelectedId}
+                      onChange={(e) => setCrSelectedId(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                    >
+                      <option value="">-- Choose a {crType} --</option>
+                      {pickableItems.slice(0, 60).map((it) => (
+                        <option key={it.id} value={it.id}>
+                          {it.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block font-semibold mb-1">Content ID</label>
+                      <input
+                        type="text"
+                        value={crManualId}
+                        onChange={(e) => setCrManualId(e.target.value)}
+                        placeholder="Firestore Post/Short ID"
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1">Uploader User ID (optional)</label>
+                      <input
+                        type="text"
+                        value={crManualTargetUid}
+                        onChange={(e) => setCrManualTargetUid(e.target.value)}
+                        placeholder="Target user UID"
+                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={openClaimFromForm}
+                  className="px-4 h-9 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  <span>Continue to Claim Form</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Strikes Against You */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
+              <h3 className="text-sm font-bold">Copyright Strikes Against You</h3>
+              {strikesAgainstMe.length === 0 ? (
+                <p className="text-xs text-slate-500">No copyright strikes on your account or content.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {strikesAgainstMe.map((s) => (
+                    <div
+                      key={s.id}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-1.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-bold text-slate-900 dark:text-white">
+                          {s.contentType.toUpperCase()} · {s.contentTitle || s.contentId}
+                        </div>
+                        <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${statusBadgeClass(s.status)}`}>
+                          {statusLabel(s.status)}
+                        </span>
+                      </div>
+                      <div className="text-slate-600 dark:text-slate-300">{s.reason}</div>
+                      <div className="text-[11px] text-slate-400">
+                        Reported by {s.reporterName} · {formatRelativeTime(s.createdAt)}
+                      </div>
+                      {s.adminNote && (
+                        <div className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          <strong>Admin Note:</strong> {s.adminNote}
+                        </div>
+                      )}
+                      {s.appealText && (
+                        <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200">
+                          <strong>Your Appeal:</strong> {s.appealText}
+                        </div>
+                      )}
+                      {(s.status === 'strike_issued' || s.status === 'content_removed') && (
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAppealingStrike(s);
+                              setAppealText(s.appealText || '');
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-[#0866FF] text-white font-semibold cursor-pointer"
+                          >
+                            Submit Appeal
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Claims You Filed */}
+            <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 space-y-3">
+              <h3 className="text-sm font-bold">Copyright Claims You Filed</h3>
+              {myFiledStrikes.length === 0 ? (
+                <p className="text-xs text-slate-500">You have not filed any copyright claims yet.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {myFiledStrikes.map((s) => (
+                    <div
+                      key={s.id}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-1"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-bold text-slate-900 dark:text-white">
+                          {s.contentType.toUpperCase()} · {s.contentTitle || s.contentId}
+                        </div>
+                        <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${statusBadgeClass(s.status)}`}>
+                          {statusLabel(s.status)}
+                        </span>
+                      </div>
+                      <div className="text-slate-600 dark:text-slate-300">
+                        Against: <strong>{s.targetUserName}</strong> · {formatRelativeTime(s.createdAt)}
+                      </div>
+                      {s.adminNote && (
+                        <div className="text-[11px] text-slate-500">
+                          <strong>Admin Resolution:</strong> {s.adminNote}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <CopyrightReportModal
+              open={Boolean(crModalTarget)}
+              target={crModalTarget}
+              currentUser={currentUser}
+              onClose={() => setCrModalTarget(null)}
+              onToast={onToast}
+            />
+
+            <Modal
+              open={Boolean(appealingStrike)}
+              onClose={() => setAppealingStrike(null)}
+              title="Appeal Copyright Strike"
+              maxWidth="max-w-md"
+            >
+              <form onSubmit={handleAppealSubmit} className="space-y-3 text-xs">
+                <p className="text-slate-600 dark:text-slate-300">
+                  Explain why this strike should be reversed (include proof of license, original creation date, or permission).
+                </p>
+                <textarea
+                  rows={4}
+                  value={appealText}
+                  onChange={(e) => setAppealText(e.target.value)}
+                  required
+                  maxLength={2000}
+                  placeholder="Write your appeal details..."
+                  className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAppealingStrike(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingAppeal || !appealText.trim()}
+                    className="px-4 py-2 rounded-xl bg-[#0866FF] text-white font-bold disabled:opacity-50 cursor-pointer"
+                  >
+                    {submittingAppeal ? 'Submitting...' : 'Submit Appeal'}
+                  </button>
+                </div>
+              </form>
+            </Modal>
+          </div>
+        );
+      })()}
 
       {/* SECTION 5: GUIDANCE & NEXT STEPS */}
       {section === 'guidance' && (

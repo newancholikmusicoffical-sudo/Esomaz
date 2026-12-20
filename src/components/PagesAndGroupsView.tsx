@@ -25,7 +25,7 @@ import {
   Users,
 } from 'lucide-react';
 import { db, deleteMediaBatch, uploadMediaFile, validateMediaFile } from '../firebase';
-import { GroupItem, PageItem, PostItem, UserProfile } from '../types';
+import { GroupItem, FriendshipItem, PageItem, PostItem, UserProfile } from '../types';
 import { PostCard } from './PostCard';
 import { CategoryVerifiedBadge, Modal, UserAvatar } from './SharedUI';
 
@@ -38,6 +38,7 @@ export function PagesAndGroupsView({
   pages,
   groups,
   posts,
+  friendships = [],
   isAdmin,
   onOpenProfile,
   onToast,
@@ -50,6 +51,7 @@ export function PagesAndGroupsView({
   pages: PageItem[];
   groups: GroupItem[];
   posts: PostItem[];
+  friendships?: FriendshipItem[];
   isAdmin: boolean;
   onOpenProfile: (uid: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
@@ -77,8 +79,11 @@ export function PagesAndGroupsView({
   // Follow state for selected Page
   const [isFollowingPage, setIsFollowingPage] = useState(false);
 
-  // Role assignment search
+  // Role assignment / Page Access Control state
   const [roleSearch, setRoleSearch] = useState('');
+  const [accessPickerTab, setAccessPickerTab] = useState<'friends' | 'search'>('friends');
+  const [transferTarget, setTransferTarget] = useState<UserProfile | null>(null);
+  const [transferring, setTransferring] = useState(false);
 
   const selectedPage = useMemo(
     () => (mode === 'pages' && selectedId ? pages.find((p) => p.id === selectedId) || null : null),
@@ -152,6 +157,7 @@ export function PagesAndGroupsView({
           creatorId: currentUser.uid,
           creatorName: currentUser.displayName,
           admins: [currentUser.uid],
+          editors: [],
           moderators: [],
           followersCount: 1,
           isVerified: false,
@@ -342,20 +348,61 @@ export function PagesAndGroupsView({
 
   const handleRoleToggle = async (
     uid: string,
-    roleType: 'admins' | 'moderators',
+    roleType: 'admins' | 'editors' | 'moderators',
     add: boolean
   ) => {
     const active = selectedPage || selectedGroup;
     if (!active) return;
+    if (mode === 'groups' && roleType === 'editors') return;
     try {
       await updateDoc(doc(db, mode === 'pages' ? 'pages' : 'groups', active.id), {
         [roleType]: add ? arrayUnion(uid) : arrayRemove(uid),
         updatedAt: serverTimestamp(),
       });
-      onToast('success', 'রোল আপডেট করা হয়েছে!');
+      onToast('success', 'Role permissions updated!');
     } catch {
-      onToast('error', 'রোল আপডেট করা যায়নি।');
+      onToast('error', 'Could not update role permissions.');
     }
+  };
+
+  const handleTransferOwnership = async () => {
+    if (!selectedPage || !transferTarget || transferring) return;
+    if (selectedPage.creatorId !== currentUser.uid && !isAdmin) {
+      onToast('error', 'Only the Page owner or a site admin can transfer ownership.');
+      return;
+    }
+    setTransferring(true);
+    try {
+      await updateDoc(doc(db, 'pages', selectedPage.id), {
+        creatorId: transferTarget.uid,
+        creatorName: transferTarget.displayName,
+        admins: arrayUnion(transferTarget.uid),
+        updatedAt: serverTimestamp(),
+      });
+      onToast('success', `Page ownership transferred to ${transferTarget.displayName}.`);
+      setTransferTarget(null);
+    } catch {
+      onToast('error', 'Failed to transfer ownership.');
+    } finally {
+      setTransferring(false);
+    }
+  };
+
+  const acceptedFriends = useMemo(() => {
+    const ids = new Set<string>();
+    friendships.forEach((f) => {
+      if (f.status === 'accepted' && f.users.includes(currentUser.uid)) {
+        const other = f.users.find((id) => id !== currentUser.uid);
+        if (other) ids.add(other);
+      }
+    });
+    return allUsers.filter((u) => ids.has(u.uid));
+  }, [friendships, allUsers, currentUser.uid]);
+
+  const extractProfileId = (input: string) => {
+    const trimmed = input.trim();
+    const match = trimmed.match(/\/profile\/([a-zA-Z0-9_-]+)/);
+    return match ? match[1] : trimmed;
   };
 
   const activeEntity = selectedPage || selectedGroup;
@@ -458,11 +505,15 @@ export function PagesAndGroupsView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setRolesOpen(true)}
+                      onClick={() => {
+                        setRoleSearch('');
+                        setAccessPickerTab('friends');
+                        setRolesOpen(true);
+                      }}
                       className="px-3.5 py-2 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1 cursor-pointer"
                     >
                       <Shield className="w-3.5 h-3.5 text-[#0866FF]" />
-                      <span>অ্যাডমিন ও মডারেটর</span>
+                      <span>{mode === 'pages' ? 'Page Access Control' : 'Group Roles'}</span>
                     </button>
                   </>
                 )}
@@ -522,6 +573,7 @@ export function PagesAndGroupsView({
                 post={p}
                 currentUser={currentUser}
                 allUsers={allUsers}
+                friendships={friendships}
                 isAdmin={isAdmin || isCreatorOrAdmin || isMod}
                 onOpenProfile={onOpenProfile}
                 onToast={onToast}
@@ -627,65 +679,327 @@ export function PagesAndGroupsView({
           </form>
         </Modal>
 
-        {/* Multiple Admins & Moderators Modal */}
+        {/* Page Access Control (Pages Only) / Group Roles Modal */}
         <Modal
           open={rolesOpen}
-          onClose={() => setRolesOpen(false)}
-          title="অ্যাডমিন ও মডারেটর পরিচালনা"
+          onClose={() => {
+            setRolesOpen(false);
+            setTransferTarget(null);
+          }}
+          title={mode === 'pages' ? 'Page Access Control (Pages Only)' : 'Group Roles'}
+          maxWidth="max-w-xl"
         >
-          <div className="space-y-4">
-            <input
-              type="search"
-              value={roleSearch}
-              onChange={(e) => setRoleSearch(e.target.value)}
-              placeholder="ব্যবহারকারীর নাম খুঁজুন..."
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
-            />
-            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-              {allUsers
-                .filter(
-                  (u) =>
-                    u.uid !== activeEntity.creatorId &&
-                    u.displayName.toLowerCase().includes(roleSearch.trim().toLowerCase())
-                )
-                .map((u) => {
-                  const isAdm = activeEntity.admins.includes(u.uid);
-                  const isM = activeEntity.moderators.includes(u.uid);
-                  return (
-                    <div key={u.uid} className="py-2.5 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <UserAvatar src={u.photoURL} name={u.displayName} size={34} />
-                        <span className="text-sm font-semibold truncate">{u.displayName}</span>
+          {mode === 'pages' && selectedPage ? (
+            <div className="space-y-4 text-xs">
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-bold text-slate-900 dark:text-white">
+                    Page Owner: {selectedPage.creatorName}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Manage Admins, Editors, and Moderators strictly for this Page (not personal profiles).
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-[#0866FF]/10 text-[#0866FF] font-bold">
+                  {selectedPage.admins.length}A · {(selectedPage.editors || []).length}E · {selectedPage.moderators.length}M
+                </span>
+              </div>
+
+              {/* Current Assigned Team */}
+              <div className="space-y-1.5">
+                <div className="font-bold uppercase tracking-wider text-[10px] text-slate-500">
+                  Current Page Team
+                </div>
+                <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200/70 dark:border-slate-800 px-3">
+                  {Array.from(
+                    new Set([
+                      selectedPage.creatorId,
+                      ...selectedPage.admins,
+                      ...(selectedPage.editors || []),
+                      ...selectedPage.moderators,
+                    ])
+                  ).map((uid) => {
+                    const member = allUsers.find((u) => u.uid === uid);
+                    const isOwner = uid === selectedPage.creatorId;
+                    const isAdm = selectedPage.admins.includes(uid);
+                    const isEd = (selectedPage.editors || []).includes(uid);
+                    const isModRole = selectedPage.moderators.includes(uid);
+                    return (
+                      <div key={uid} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <UserAvatar
+                            src={member?.photoURL}
+                            name={member?.displayName || uid}
+                            size={30}
+                          />
+                          <div className="min-w-0">
+                            <div className="font-semibold truncate">
+                              {member?.displayName || uid}
+                              {isOwner && (
+                                <span className="ml-1.5 text-[10px] font-bold text-amber-600">
+                                  Owner
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-400 font-mono truncate">
+                              {uid}
+                            </div>
+                          </div>
+                        </div>
+                        {!isOwner && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {isAdm && (
+                              <button
+                                type="button"
+                                onClick={() => handleRoleToggle(uid, 'admins', false)}
+                                className="px-2 py-0.5 rounded-full bg-[#0866FF] text-white font-semibold cursor-pointer"
+                              >
+                                Admin ×
+                              </button>
+                            )}
+                            {isEd && (
+                              <button
+                                type="button"
+                                onClick={() => handleRoleToggle(uid, 'editors', false)}
+                                className="px-2 py-0.5 rounded-full bg-indigo-600 text-white font-semibold cursor-pointer"
+                              >
+                                Editor ×
+                              </button>
+                            )}
+                            {isModRole && (
+                              <button
+                                type="button"
+                                onClick={() => handleRoleToggle(uid, 'moderators', false)}
+                                className="px-2 py-0.5 rounded-full bg-emerald-600 text-white font-semibold cursor-pointer"
+                              >
+                                Moderator ×
+                              </button>
+                            )}
+                            {(selectedPage.creatorId === currentUser.uid || isAdmin) && member && (
+                              <button
+                                type="button"
+                                onClick={() => setTransferTarget(member)}
+                                className="px-2 py-0.5 rounded-full border border-amber-400 text-amber-600 font-semibold cursor-pointer"
+                              >
+                                Transfer Ownership
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleRoleToggle(u.uid, 'admins', !isAdm)}
-                          className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
-                            isAdm
-                              ? 'bg-[#0866FF] text-white'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          {isAdm ? 'অ্যাডমিন ✓' : 'অ্যাডমিন বানান'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRoleToggle(u.uid, 'moderators', !isM)}
-                          className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
-                            isM
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          {isM ? 'মডারেটর ✓' : 'মডারেটর'}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Add from Friends or Search by Name / ID / URL */}
+              <div className="space-y-2.5 pt-1">
+                <div className="font-bold uppercase tracking-wider text-[10px] text-slate-500">
+                  Add Page Access
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setAccessPickerTab('friends')}
+                    className={`px-3 py-1.5 rounded-full font-bold cursor-pointer ${
+                      accessPickerTab === 'friends'
+                        ? 'bg-[#0866FF] text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    1. From Friends ({acceptedFriends.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAccessPickerTab('search')}
+                    className={`px-3 py-1.5 rounded-full font-bold cursor-pointer ${
+                      accessPickerTab === 'search'
+                        ? 'bg-[#0866FF] text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    2. Name / Profile ID / URL
+                  </button>
+                </div>
+
+                {accessPickerTab === 'search' && (
+                  <input
+                    type="search"
+                    value={roleSearch}
+                    onChange={(e) => setRoleSearch(e.target.value)}
+                    placeholder="Search by Profile Name, paste Profile ID, or /profile/... URL"
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                  />
+                )}
+
+                <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                  {(() => {
+                    const sourceList =
+                      accessPickerTab === 'friends' ? acceptedFriends : allUsers;
+                    const qRaw = roleSearch.trim();
+                    const extractedId = extractProfileId(qRaw).toLowerCase();
+                    const qLower = qRaw.toLowerCase();
+                    const filtered = sourceList.filter((u) => {
+                      if (u.uid === selectedPage.creatorId) return false;
+                      if (accessPickerTab === 'friends') return true;
+                      if (!qRaw) return true;
+                      return (
+                        u.displayName.toLowerCase().includes(qLower) ||
+                        (u.username || '').toLowerCase().includes(qLower) ||
+                        u.uid.toLowerCase() === extractedId ||
+                        u.uid.toLowerCase().includes(extractedId)
+                      );
+                    });
+                    if (filtered.length === 0) {
+                      return (
+                        <p className="py-5 text-center text-slate-500">
+                          {accessPickerTab === 'friends'
+                            ? 'No accepted friends found. Switch to "Name / Profile ID / URL" to invite anyone else.'
+                            : 'No matching user found.'}
+                        </p>
+                      );
+                    }
+                    return filtered.map((u) => {
+                      const isAdm = selectedPage.admins.includes(u.uid);
+                      const isEd = (selectedPage.editors || []).includes(u.uid);
+                      const isM = selectedPage.moderators.includes(u.uid);
+                      return (
+                        <div key={u.uid} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <UserAvatar src={u.photoURL} name={u.displayName} size={32} />
+                            <div className="min-w-0">
+                              <div className="font-semibold truncate">{u.displayName}</div>
+                              <div className="text-[10px] text-slate-400 font-mono truncate">
+                                @{u.username || u.uid.slice(0, 8)}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleRoleToggle(u.uid, 'admins', !isAdm)}
+                              className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                                isAdm
+                                  ? 'bg-[#0866FF] text-white'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              {isAdm ? 'Admin ✓' : 'Admin'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRoleToggle(u.uid, 'editors', !isEd)}
+                              className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                                isEd
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              {isEd ? 'Editor ✓' : 'Editor'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRoleToggle(u.uid, 'moderators', !isM)}
+                              className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
+                                isM
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              {isM ? 'Mod ✓' : 'Moderator'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+
+              {/* Ownership Transfer Confirmation Banner */}
+              {transferTarget && (
+                <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 p-3 space-y-2">
+                  <div className="font-bold text-amber-800 dark:text-amber-200">
+                    Confirm Ownership Transfer to {transferTarget.displayName}?
+                  </div>
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                    They will become the primary Owner of "{selectedPage.name}" and be granted full Admin control.
+                  </p>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTransferTarget(null)}
+                      className="px-3 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-semibold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={transferring}
+                      onClick={() => void handleTransferOwnership()}
+                      className="px-3.5 py-1.5 rounded-full bg-amber-600 text-white font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      {transferring ? 'Transferring...' : 'Confirm Transfer'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
+          ) : (
+            <div className="space-y-4">
+              <input
+                type="search"
+                value={roleSearch}
+                onChange={(e) => setRoleSearch(e.target.value)}
+                placeholder="Search users..."
+                className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+              />
+              <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                {allUsers
+                  .filter(
+                    (u) =>
+                      u.uid !== activeEntity.creatorId &&
+                      u.displayName.toLowerCase().includes(roleSearch.trim().toLowerCase())
+                  )
+                  .map((u) => {
+                    const isAdm = activeEntity.admins.includes(u.uid);
+                    const isM = activeEntity.moderators.includes(u.uid);
+                    return (
+                      <div key={u.uid} className="py-2.5 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <UserAvatar src={u.photoURL} name={u.displayName} size={34} />
+                          <span className="text-sm font-semibold truncate">{u.displayName}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleRoleToggle(u.uid, 'admins', !isAdm)}
+                            className={`px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer ${
+                              isAdm
+                                ? 'bg-[#0866FF] text-white'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            {isAdm ? 'Admin ✓' : 'Make Admin'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRoleToggle(u.uid, 'moderators', !isM)}
+                            className={`px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer ${
+                              isM
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            {isM ? 'Moderator ✓' : 'Moderator'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
         </Modal>
       </div>
     );

@@ -32,15 +32,22 @@ import { auth, db, handleFirestoreError, mapFirebaseAuthError, OperationType, up
 import { LANGUAGE_OPTIONS, useLanguage } from '../i18n';
 import {
   BlockItem,
+  ConnectionVisibilitySettings,
+  CopyrightStrike,
   LanguageCode,
+  PublicCommentScope,
+  PublicContentSettings,
   ReportItem,
   SavedItem,
   SupportTicket,
   UserPrivateInfo,
   UserProfile,
   UserSettings,
+  VisibilityScope,
 } from '../types';
 import { sortByNewest } from '../utils';
+import { AccountsCenterSection } from './AccountsCenterSection';
+import { Modal } from './SharedUI';
 
 export function SavedView({
   savedItems,
@@ -187,6 +194,11 @@ export function HelpSupportView({
   const [faqQuery, setFaqQuery] = useState('');
   const [myTickets, setMyTickets] = useState<SupportTicket[]>([]);
   const [myReports, setMyReports] = useState<ReportItem[]>([]);
+  const [myFiledStrikes, setMyFiledStrikes] = useState<CopyrightStrike[]>([]);
+  const [strikesAgainstMe, setStrikesAgainstMe] = useState<CopyrightStrike[]>([]);
+  const [appealTarget, setAppealTarget] = useState<CopyrightStrike | null>(null);
+  const [appealText, setAppealText] = useState('');
+  const [submittingAppeal, setSubmittingAppeal] = useState(false);
 
   // Report a problem form
   const [category, setCategory] = useState('Bug / Technical Issue');
@@ -207,11 +219,43 @@ export function HelpSupportView({
       (snap) => setMyReports(sortByNewest(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ReportItem, 'id'>) })))),
       (err) => handleFirestoreError(err, OperationType.LIST, 'reports')
     );
+    const u3 = onSnapshot(
+      query(collection(db, 'copyrightStrikes'), where('reporterId', '==', currentUser.uid)),
+      (snap) => setMyFiledStrikes(sortByNewest(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CopyrightStrike, 'id'>) })))),
+      () => undefined
+    );
+    const u4 = onSnapshot(
+      query(collection(db, 'copyrightStrikes'), where('targetUserId', '==', currentUser.uid)),
+      (snap) => setStrikesAgainstMe(sortByNewest(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CopyrightStrike, 'id'>) })))),
+      () => undefined
+    );
     return () => {
       u1();
       u2();
+      u3();
+      u4();
     };
   }, [currentUser.uid]);
+
+  const handleSubmitAppeal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!appealTarget || !appealText.trim() || submittingAppeal) return;
+    setSubmittingAppeal(true);
+    try {
+      await updateDoc(doc(db, 'copyrightStrikes', appealTarget.id), {
+        appealText: appealText.trim().slice(0, 2000),
+        status: 'appeal_pending',
+        updatedAt: serverTimestamp(),
+      });
+      setAppealTarget(null);
+      setAppealText('');
+      onToast('success', 'Your appeal has been submitted for admin review.');
+    } catch {
+      onToast('error', 'Could not submit appeal.');
+    } finally {
+      setSubmittingAppeal(false);
+    }
+  };
 
   const filteredFaqs = useMemo(() => {
     const q = faqQuery.trim().toLowerCase();
@@ -345,6 +389,65 @@ export function HelpSupportView({
               ))
             )}
           </div>
+
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold">Copyright Strikes Against You ({strikesAgainstMe.length})</h3>
+              <span className="font-bold text-rose-600">
+                Active Strikes: {currentUser.copyrightStrikesCount || 0}
+              </span>
+            </div>
+            {strikesAgainstMe.length === 0 ? (
+              <p className="text-slate-500">No copyright strikes against your account.</p>
+            ) : (
+              strikesAgainstMe.map((s) => (
+                <div key={s.id} className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold uppercase">{s.contentType} · {s.contentId}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 font-bold text-[10px] uppercase">
+                      {s.status.replace('_', ' ')}
+                    </span>
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-300">{s.reason}</p>
+                  {s.adminNote && (
+                    <div className="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px]">
+                      <strong>Admin note:</strong> {s.adminNote}
+                    </div>
+                  )}
+                  {(s.status === 'strike_issued' || s.status === 'content_removed') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAppealTarget(s);
+                        setAppealText('');
+                      }}
+                      className="px-3 py-1 rounded-full bg-[#0866FF] text-white font-bold cursor-pointer"
+                    >
+                      Submit Appeal
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 space-y-2.5 text-xs">
+            <h3 className="text-sm font-bold">Copyright Claims You Filed ({myFiledStrikes.length})</h3>
+            {myFiledStrikes.length === 0 ? (
+              <p className="text-slate-500">You have not filed any copyright claims.</p>
+            ) : (
+              myFiledStrikes.map((s) => (
+                <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
+                  <span className="truncate">
+                    <strong className="uppercase">{s.contentType}</strong> · {s.contentTitle || s.contentId}
+                  </span>
+                  <span className="font-bold uppercase text-[10px] text-[#0866FF]">
+                    {s.status.replace('_', ' ')}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
 
@@ -425,6 +528,36 @@ export function HelpSupportView({
           <p>৩. আপনার ব্যক্তিগত তথ্য (ইমেইল, ফোন, জন্মদিন, পেমেন্ট বিবরণ) গোপন রাখা হয় এবং তৃতীয় পক্ষের সাথে শেয়ার করা হয় না।</p>
         </div>
       )}
+
+      <Modal
+        open={Boolean(appealTarget)}
+        onClose={() => setAppealTarget(null)}
+        title="Appeal Copyright Strike"
+        maxWidth="max-w-md"
+      >
+        {appealTarget && (
+          <form onSubmit={handleSubmitAppeal} className="space-y-3 text-xs">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800">
+              <strong className="uppercase">{appealTarget.contentType}</strong> · ID: {appealTarget.contentId}
+            </div>
+            <textarea
+              rows={4}
+              required
+              value={appealText}
+              onChange={(e) => setAppealText(e.target.value)}
+              placeholder="Explain why this content does not infringe copyright (include permission, license, or original proof URL)..."
+              className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+            />
+            <button
+              type="submit"
+              disabled={submittingAppeal}
+              className="w-full h-10 rounded-full bg-[#0866FF] text-white font-bold cursor-pointer disabled:opacity-60"
+            >
+              {submittingAppeal ? 'Submitting...' : 'Submit Appeal'}
+            </button>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }
@@ -444,13 +577,27 @@ export function SettingsPrivacyView({
   onOpenLanguage: () => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
-  const [section, setSection] = useState<'account' | 'tools' | 'preferences' | 'audience'>('account');
+  const [section, setSection] = useState<
+    'accounts_center' | 'public_content' | 'account' | 'tools' | 'preferences' | 'audience'
+  >('accounts_center');
   const [phone, setPhone] = useState(privateInfo?.phone || '');
   const [birthday, setBirthday] = useState(privateInfo?.birthday || '');
   const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
 
   const settings: UserSettings = privateInfo?.settings || {};
+  const publicSettings = currentUser.settings || {};
+  const connVis: ConnectionVisibilitySettings = {
+    followers: settings.connectionVisibility?.followers || publicSettings.connectionVisibility?.followers || 'public',
+    following: settings.connectionVisibility?.following || publicSettings.connectionVisibility?.following || 'public',
+    friends: settings.connectionVisibility?.friends || publicSettings.connectionVisibility?.friends || 'public',
+  };
+  const pubContent: PublicContentSettings = {
+    whoCanFollow: settings.publicContent?.whoCanFollow || publicSettings.publicContent?.whoCanFollow || 'public',
+    publicPostComments: settings.publicContent?.publicPostComments || publicSettings.publicContent?.publicPostComments || 'public',
+    publicPostNotifications: settings.publicContent?.publicPostNotifications || publicSettings.publicContent?.publicPostNotifications || 'public',
+    publicProfileInfo: settings.publicContent?.publicProfileInfo || publicSettings.publicContent?.publicProfileInfo || 'public',
+  };
 
   useEffect(() => {
     setPhone(privateInfo?.phone || '');
@@ -464,15 +611,24 @@ export function SettingsPrivacyView({
         settings: nextSettings,
         updatedAt: serverTimestamp(),
       });
+      if (patch.connectionVisibility || patch.publicContent) {
+        await updateDoc(doc(db, 'users', currentUser.uid), {
+          settings: {
+            connectionVisibility: patch.connectionVisibility || connVis,
+            publicContent: patch.publicContent || pubContent,
+          },
+          updatedAt: serverTimestamp(),
+        });
+      }
       if (typeof patch.showOnlineStatus === 'boolean') {
         await updateDoc(doc(db, 'users', currentUser.uid), {
           isOnline: patch.showOnlineStatus,
           updatedAt: serverTimestamp(),
         });
       }
-      onToast('success', 'সেটিংস সেভ করা হয়েছে।');
+      onToast('success', 'Settings saved.');
     } catch {
-      onToast('error', 'সেটিংস আপডেট করা যায়নি।');
+      onToast('error', 'Could not update settings.');
     }
   };
 
@@ -555,10 +711,12 @@ export function SettingsPrivacyView({
 
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
           {[
-            { id: 'account', label: 'অ্যাকাউন্ট ও নিরাপত্তা' },
-            { id: 'tools', label: 'টুলস ও প্রাইভেসি চেকআপ' },
-            { id: 'preferences', label: 'প্রেফারেন্স ও ডার্ক মোড' },
-            { id: 'audience', label: 'অডিয়েন্স ও ব্লকিং' },
+            { id: 'accounts_center', label: 'Accounts Center' },
+            { id: 'public_content', label: 'Followers & Public Content' },
+            { id: 'audience', label: 'Privacy & Connection Visibility' },
+            { id: 'account', label: 'Account & Security' },
+            { id: 'tools', label: 'Privacy Checkup' },
+            { id: 'preferences', label: 'Preferences & Theme' },
           ].map((t) => (
             <button
               key={t.id}
@@ -573,6 +731,104 @@ export function SettingsPrivacyView({
           ))}
         </div>
       </div>
+
+      {section === 'accounts_center' && (
+        <AccountsCenterSection
+          currentUser={currentUser}
+          privateInfo={privateInfo}
+          onUpdateSettings={updateSettings}
+          onToast={onToast}
+        />
+      )}
+
+      {section === 'public_content' && (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 space-y-4 text-xs">
+          <div>
+            <h3 className="text-sm font-bold">Followers & Public Content</h3>
+            <p className="text-slate-500 mt-0.5">
+              Control who can follow you, comment on your public posts, get notifications, and view public profile info.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 border-t border-slate-100 dark:border-slate-800">
+            <div>
+              <div className="font-bold">Who can follow me</div>
+              <div className="text-slate-500">When set to Friends, your Followers section is hidden from non-friends.</div>
+            </div>
+            <select
+              value={pubContent.whoCanFollow}
+              onChange={(e) =>
+                void updateSettings({
+                  publicContent: { ...pubContent, whoCanFollow: e.target.value as 'public' | 'friends' },
+                })
+              }
+              className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+            >
+              <option value="public">Public</option>
+              <option value="friends">Friends</option>
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 border-t border-slate-100 dark:border-slate-800">
+            <div>
+              <div className="font-bold">Public post comments</div>
+              <div className="text-slate-500">Default audience allowed to comment on your public posts.</div>
+            </div>
+            <select
+              value={pubContent.publicPostComments}
+              onChange={(e) =>
+                void updateSettings({
+                  publicContent: { ...pubContent, publicPostComments: e.target.value as PublicCommentScope },
+                })
+              }
+              className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+            >
+              <option value="public">Public</option>
+              <option value="friends">Friends</option>
+              <option value="mentioned">Profiles and Pages you mention</option>
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 border-t border-slate-100 dark:border-slate-800">
+            <div>
+              <div className="font-bold">Public post notifications</div>
+              <div className="text-slate-500">Who can trigger notifications when interacting with your public posts.</div>
+            </div>
+            <select
+              value={pubContent.publicPostNotifications}
+              onChange={(e) =>
+                void updateSettings({
+                  publicContent: { ...pubContent, publicPostNotifications: e.target.value as 'public' | 'friends' },
+                })
+              }
+              className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+            >
+              <option value="public">Public</option>
+              <option value="friends">Friends</option>
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 border-t border-slate-100 dark:border-slate-800">
+            <div>
+              <div className="font-bold">Public profile info</div>
+              <div className="text-slate-500">Controls visibility & interactions on your profile photo, cover, and bio.</div>
+            </div>
+            <select
+              value={pubContent.publicProfileInfo}
+              onChange={(e) =>
+                void updateSettings({
+                  publicContent: { ...pubContent, publicProfileInfo: e.target.value as VisibilityScope },
+                })
+              }
+              className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+            >
+              <option value="public">Public</option>
+              <option value="friends">Friends</option>
+              <option value="only_me">Only Me</option>
+            </select>
+          </div>
+        </div>
+      )}
 
       {section === 'account' && (
         <div className="space-y-4">
@@ -828,6 +1084,40 @@ export function SettingsPrivacyView({
                 <option value="friends_of_friends">বন্ধুদের বন্ধু</option>
               </select>
             </div>
+          </div>
+
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 space-y-3 text-xs">
+            <div>
+              <h3 className="text-sm font-bold">Connection Visibility</h3>
+              <p className="text-slate-500">Choose who can open and view your Followers, Following, and Friends lists.</p>
+            </div>
+            {(
+              [
+                { key: 'followers' as const, label: 'Who can see your Followers list?' },
+                { key: 'following' as const, label: 'Who can see your Following list?' },
+                { key: 'friends' as const, label: 'Who can see your Friends list?' },
+              ] as const
+            ).map((row) => (
+              <div key={row.key} className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <span className="font-semibold">{row.label}</span>
+                <select
+                  value={connVis[row.key]}
+                  onChange={(e) =>
+                    void updateSettings({
+                      connectionVisibility: {
+                        ...connVis,
+                        [row.key]: e.target.value as VisibilityScope,
+                      },
+                    })
+                  }
+                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
+                >
+                  <option value="public">Public</option>
+                  <option value="friends">Friends</option>
+                  <option value="only_me">Only Me</option>
+                </select>
+              </div>
+            ))}
           </div>
 
           <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 space-y-2.5">

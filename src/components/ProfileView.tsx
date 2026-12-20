@@ -5,10 +5,13 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   increment,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import {
   Briefcase,
@@ -27,7 +30,7 @@ import {
 } from 'lucide-react';
 import { db, deleteMediaByUrl, uploadMediaFile } from '../firebase';
 import { useLanguage } from '../i18n';
-import { FriendshipItem, PostItem, ShortItem, UserProfile } from '../types';
+import { FriendshipItem, PostItem, ShortItem, UserProfile, VisibilityScope } from '../types';
 import { deterministicPairId, formatLastSeen, formatRelativeTime, normalizeUrl } from '../utils';
 import { PostCard } from './PostCard';
 import { Modal, UserAvatar, UserBadges } from './SharedUI';
@@ -70,6 +73,12 @@ export function ProfileView({
   const [coverFailed, setCoverFailed] = useState(false);
   const [failedPhotoIds, setFailedPhotoIds] = useState<Record<string, boolean>>({});
   const [failedShortIds, setFailedShortIds] = useState<Record<string, boolean>>({});
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [connectionsTab, setConnectionsTab] = useState<'followers' | 'following' | 'friends'>('followers');
+  const [connectionsLoading, setConnectionsLoading] = useState(false);
+  const [followerUsers, setFollowerUsers] = useState<UserProfile[]>([]);
+  const [followingUsers, setFollowingUsers] = useState<UserProfile[]>([]);
+  const [mutualFriendUsers, setMutualFriendUsers] = useState<UserProfile[]>([]);
 
   const [displayName, setDisplayName] = useState(profileUser.displayName);
   const [bio, setBio] = useState(profileUser.bio || '');
@@ -156,6 +165,109 @@ export function ProfileView({
     [userShorts, failedShortIds]
   );
 
+  const isFriendWithProfile = useMemo(
+    () => friendship?.status === 'accepted',
+    [friendship]
+  );
+
+  const canViewScope = (scope?: VisibilityScope) => {
+    const resolved = scope || 'public';
+    if (isMe || isAdmin) return true;
+    if (resolved === 'only_me') return false;
+    if (resolved === 'friends') return isFriendWithProfile;
+    return true;
+  };
+
+  const whoCanFollow = profileUser.settings?.publicContent?.whoCanFollow || 'public';
+  const showFollowButton =
+    isMe || isAdmin || whoCanFollow === 'public' || isFriendWithProfile || isFollowing;
+  const canViewFollowers =
+    (whoCanFollow === 'friends' ? isMe || isAdmin || isFriendWithProfile : true) &&
+    canViewScope(profileUser.settings?.connectionVisibility?.followers);
+  const canViewFollowing = canViewScope(profileUser.settings?.connectionVisibility?.following);
+  const canViewFriends = canViewScope(profileUser.settings?.connectionVisibility?.friends);
+  const canViewPublicProfileInfo = canViewScope(
+    profileUser.settings?.publicContent?.publicProfileInfo
+  );
+
+  const loadConnectionsData = async () => {
+    setConnectionsLoading(true);
+    try {
+      const [followersSnap, followingSnap, friendsSnap] = await Promise.all([
+        canViewFollowers
+          ? getDocs(
+              query(
+                collection(db, 'follows'),
+                where('targetId', '==', profileUser.uid),
+                where('targetType', '==', 'user')
+              )
+            )
+          : Promise.resolve(null),
+        canViewFollowing
+          ? getDocs(
+              query(
+                collection(db, 'follows'),
+                where('followerId', '==', profileUser.uid),
+                where('targetType', '==', 'user')
+              )
+            )
+          : Promise.resolve(null),
+        canViewFriends
+          ? getDocs(
+              query(
+                collection(db, 'friendships'),
+                where('users', 'array-contains', profileUser.uid),
+                where('status', '==', 'accepted')
+              )
+            )
+          : Promise.resolve(null),
+      ]);
+
+      if (followersSnap) {
+        const ids = new Set(followersSnap.docs.map((d) => String(d.data().followerId || '')));
+        setFollowerUsers(allUsers.filter((u) => ids.has(u.uid)));
+      } else {
+        setFollowerUsers([]);
+      }
+
+      if (followingSnap) {
+        const ids = new Set(followingSnap.docs.map((d) => String(d.data().targetId || '')));
+        setFollowingUsers(allUsers.filter((u) => ids.has(u.uid)));
+      } else {
+        setFollowingUsers([]);
+      }
+
+      if (friendsSnap) {
+        const ids = new Set<string>();
+        friendsSnap.docs.forEach((d) => {
+          const usersArr = (d.data().users as string[]) || [];
+          const other = usersArr.find((id) => id !== profileUser.uid);
+          if (other) ids.add(other);
+        });
+        setMutualFriendUsers(allUsers.filter((u) => ids.has(u.uid)));
+      } else {
+        setMutualFriendUsers([]);
+      }
+    } catch {
+      // Keep UI clean if query fails
+    } finally {
+      setConnectionsLoading(false);
+    }
+  };
+
+  const openConnectionsModal = (initialTab: 'followers' | 'following' | 'friends') => {
+    setConnectionsTab(initialTab);
+    setConnectionsOpen(true);
+    void loadConnectionsData();
+  };
+
+  useEffect(() => {
+    if (tab === 'friends' && !isMe && canViewFriends) {
+      void loadConnectionsData();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, profileUser.uid]);
+
   const profileFriends = useMemo(() => {
     if (isMe) {
       return friendships
@@ -163,8 +275,8 @@ export function ProfileView({
         .map((f) => allUsers.find((u) => u.uid === f.users.find((id) => id !== currentUser.uid)))
         .filter(Boolean) as UserProfile[];
     }
-    return [];
-  }, [isMe, friendships, allUsers, currentUser.uid]);
+    return canViewFriends ? mutualFriendUsers : [];
+  }, [isMe, friendships, allUsers, currentUser.uid, canViewFriends, mutualFriendUsers]);
 
   const handleToggleFollow = async () => {
     try {
@@ -302,7 +414,7 @@ export function ProfileView({
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs">
         {/* Cover Banner: overflow-hidden & z-0 scoped strictly to the banner */}
         <div className="relative z-0 h-40 sm:h-56 md:h-60 w-full rounded-t-2xl overflow-hidden bg-gradient-to-br from-[#0866FF] via-sky-500 to-blue-700">
-          {profileUser.coverURL && profileUser.coverURL.trim() && !coverFailed && (
+          {canViewPublicProfileInfo && profileUser.coverURL && profileUser.coverURL.trim() && !coverFailed && (
             <img
               src={profileUser.coverURL.trim()}
               alt="কভার ছবি"
@@ -378,21 +490,37 @@ export function ProfileView({
                   <span className="whitespace-nowrap shrink-0">
                     @{profileUser.username || 'user'}
                   </span>
-                  <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0">
-                    <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
-                    <strong className="text-slate-800 dark:text-slate-200">{profileUser.followersCount || 0}</strong>
-                    <span>{isBn ? 'ফলোয়ার' : 'followers'}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+                  {(whoCanFollow !== 'friends' || isMe || isAdmin || isFriendWithProfile) && (
+                    <button
+                      type="button"
+                      onClick={() => openConnectionsModal('followers')}
+                      className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 hover:underline cursor-pointer"
+                    >
+                      <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
+                      <strong className="text-slate-800 dark:text-slate-200">{profileUser.followersCount || 0}</strong>
+                      <span>{isBn ? 'ফলোয়ার' : 'followers'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openConnectionsModal('following')}
+                    className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 hover:underline cursor-pointer"
+                  >
                     <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
                     <strong className="text-slate-800 dark:text-slate-200">{profileUser.followingCount || 0}</strong>
                     <span>{isBn ? 'ফলোয়িং' : 'following'}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openConnectionsModal('friends')}
+                    className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 hover:underline cursor-pointer"
+                  >
                     <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
-                    <strong className="text-slate-800 dark:text-slate-200">{profileUser.friendsCount || 0}</strong>
+                    <strong className="text-slate-800 dark:text-slate-200">
+                      {isMe ? profileFriends.length : profileUser.friendsCount || 0}
+                    </strong>
                     <span>{isBn ? 'বন্ধু' : 'friends'}</span>
-                  </span>
+                  </button>
                   <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 text-emerald-600 dark:text-emerald-400 font-medium">
                     <span aria-hidden="true" className="text-slate-400 dark:text-slate-600">·</span>
                     <span>{formatLastSeen(profileUser.lastSeen, profileUser.isOnline, lang)}</span>
@@ -435,21 +563,23 @@ export function ProfileView({
                         </>
                       )}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onToggleFollowUser
-                          ? onToggleFollowUser(profileUser.uid, profileUser.displayName)
-                          : handleToggleFollow()
-                      }
-                      className={`px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                        isFollowing
-                          ? 'bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100'
-                          : 'border border-[#0866FF] text-[#0866FF] hover:bg-[#0866FF]/10'
-                      }`}
-                    >
-                      {isFollowing ? (isBn ? 'ফলো করছেন' : 'Following') : (isBn ? 'ফলো করুন' : 'Follow')}
-                    </button>
+                    {showFollowButton && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onToggleFollowUser
+                            ? onToggleFollowUser(profileUser.uid, profileUser.displayName)
+                            : handleToggleFollow()
+                        }
+                        className={`px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                          isFollowing
+                            ? 'bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100'
+                            : 'border border-[#0866FF] text-[#0866FF] hover:bg-[#0866FF]/10'
+                        }`}
+                      >
+                        {isFollowing ? (isBn ? 'ফলো করছেন' : 'Following') : (isBn ? 'ফলো করুন' : 'Follow')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onStartChat(profileUser)}
@@ -473,7 +603,7 @@ export function ProfileView({
             </div>
           </div>
 
-          {profileUser.bio && (
+          {canViewPublicProfileInfo && profileUser.bio && (
             <p className="text-sm text-slate-700 dark:text-slate-300 mb-3 break-words">
               {profileUser.bio}
             </p>
@@ -526,6 +656,7 @@ export function ProfileView({
                     post={p}
                     currentUser={currentUser}
                     allUsers={allUsers}
+                    friendships={friendships}
                     isAdmin={isAdmin}
                     onOpenProfile={onOpenProfile}
                     onBlockUser={onBlockUser}
@@ -620,9 +751,14 @@ export function ProfileView({
 
           {tab === 'friends' && (
             <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-4 min-w-0">
-              {profileFriends.length === 0 ? (
+              {!canViewFriends ? (
+                <p className="text-sm text-slate-500 text-center py-6 flex items-center justify-center gap-2">
+                  <Lock className="w-4 h-4" />
+                  <span>{isBn ? 'এই বন্ধু তালিকাটি প্রাইভেট।' : 'This Friends list is private.'}</span>
+                </p>
+              ) : profileFriends.length === 0 ? (
                 <p className="text-sm text-slate-500 text-center py-6">
-                  {isMe ? 'কোনো বন্ধু নেই।' : 'বন্ধু তালিকা ব্যক্তিগত বা খালি।'}
+                  {isMe ? (isBn ? 'কোনো বন্ধু নেই।' : 'No friends yet.') : (isBn ? 'কোনো বন্ধু দেখা যাচ্ছে না।' : 'No mutual friends to show.')}
                 </p>
               ) : (
                 <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-3 gap-3">
@@ -633,7 +769,7 @@ export function ProfileView({
                       onClick={() => onOpenProfile(fr.uid)}
                       className="flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-left cursor-pointer min-w-0 hover:bg-slate-50 dark:hover:bg-slate-800/60"
                     >
-                      <UserAvatar src={fr.photoURL} name={fr.displayName} size={38} />
+                      <UserAvatar src={fr.photoURL} name={fr.displayName} size={38} isOnline={fr.isOnline} />
                       <span className="text-xs font-bold truncate min-w-0">{fr.displayName}</span>
                     </button>
                   ))}
@@ -778,6 +914,125 @@ export function ProfileView({
             {saving ? 'সেভ হচ্ছে...' : 'প্রোফাইল সেভ করুন'}
           </button>
         </form>
+      </Modal>
+
+      {/* Connections Modal (Followers / Following / Friends) */}
+      <Modal
+        open={connectionsOpen}
+        onClose={() => setConnectionsOpen(false)}
+        title={`${profileUser.displayName} · Connections`}
+        maxWidth="max-w-lg"
+      >
+        <div className="space-y-4 text-xs">
+          <div className="flex items-center gap-1.5 border-b border-slate-100 dark:border-slate-800 pb-2.5 overflow-x-auto no-scrollbar">
+            <button
+              type="button"
+              onClick={() => setConnectionsTab('followers')}
+              className={`px-3.5 py-1.5 rounded-full font-bold whitespace-nowrap cursor-pointer ${
+                connectionsTab === 'followers'
+                  ? 'bg-[#0866FF] text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Followers ({canViewFollowers ? followerUsers.length || profileUser.followersCount || 0 : 'Private'})
+            </button>
+            <button
+              type="button"
+              onClick={() => setConnectionsTab('following')}
+              className={`px-3.5 py-1.5 rounded-full font-bold whitespace-nowrap cursor-pointer ${
+                connectionsTab === 'following'
+                  ? 'bg-[#0866FF] text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Following ({canViewFollowing ? followingUsers.length || profileUser.followingCount || 0 : 'Private'})
+            </button>
+            <button
+              type="button"
+              onClick={() => setConnectionsTab('friends')}
+              className={`px-3.5 py-1.5 rounded-full font-bold whitespace-nowrap cursor-pointer ${
+                connectionsTab === 'friends'
+                  ? 'bg-[#0866FF] text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Friends ({canViewFriends ? (isMe ? profileFriends.length : mutualFriendUsers.length) : 'Private'})
+            </button>
+          </div>
+
+          {(() => {
+            const allowed =
+              connectionsTab === 'followers'
+                ? canViewFollowers
+                : connectionsTab === 'following'
+                ? canViewFollowing
+                : canViewFriends;
+
+            if (!allowed) {
+              return (
+                <div className="py-10 text-center space-y-2 text-slate-500">
+                  <Lock className="w-8 h-8 mx-auto text-slate-400" />
+                  <p className="font-semibold">
+                    This {connectionsTab} list is hidden due to privacy settings.
+                  </p>
+                </div>
+              );
+            }
+
+            if (connectionsLoading) {
+              return <p className="py-8 text-center text-slate-500">Loading connections...</p>;
+            }
+
+            const list =
+              connectionsTab === 'followers'
+                ? followerUsers
+                : connectionsTab === 'following'
+                ? followingUsers
+                : isMe
+                ? profileFriends
+                : mutualFriendUsers;
+
+            if (list.length === 0) {
+              return (
+                <p className="py-8 text-center text-slate-500">
+                  No users to display in {connectionsTab} yet.
+                </p>
+              );
+            }
+
+            return (
+              <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                {list.map((u) => (
+                  <button
+                    key={u.uid}
+                    type="button"
+                    onClick={() => {
+                      setConnectionsOpen(false);
+                      onOpenProfile(u.uid);
+                    }}
+                    className="w-full py-2.5 px-1 flex items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/60 rounded-xl text-left cursor-pointer"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <UserAvatar src={u.photoURL} name={u.displayName} size={40} isOnline={u.isOnline} />
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold flex items-center gap-1 truncate">
+                          <span className="truncate">{u.displayName}</span>
+                          <UserBadges user={u} size={13} />
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">
+                          @{u.username || 'user'} · {u.followersCount || 0} followers
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-semibold text-[#0866FF] shrink-0">
+                      View Profile
+                    </span>
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+        </div>
       </Modal>
     </div>
   );

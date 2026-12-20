@@ -20,6 +20,7 @@ import {
   Calendar,
   Check,
   Coins,
+  Copyright,
   CreditCard,
   Download,
   ExternalLink,
@@ -28,8 +29,10 @@ import {
   Globe,
   HardDrive,
   History,
+  KeyRound,
   LayoutDashboard,
   LayoutGrid,
+  Lock,
   Megaphone,
   MessageCircle,
   Moon,
@@ -47,6 +50,7 @@ import {
   SlidersHorizontal,
   Sun,
   Trash2,
+  UserCog,
   Users,
   UsersRound,
   Wallet,
@@ -71,6 +75,7 @@ import {
   AdminRevenueEntry,
   AdminRoleDefinition,
   BroadcastRecord,
+  CopyrightStrike,
   EventItem,
   FallbackAdNetworkType,
   FundRequest,
@@ -83,6 +88,7 @@ import {
   PageItem,
   PaymentConfig,
   PostItem,
+  PrivacyDefaultsConfig,
   ReportItem,
   SecurityLogEntry,
   ShortItem,
@@ -136,6 +142,12 @@ import {
   AuditLogModule,
   SecurityCenterModule,
 } from './admin/SecurityAndAnalyticsModule';
+import {
+  AccountsSecurityAdminModule,
+  CopyrightStrikesAdminModule,
+  PageAccessAdminModule,
+  PrivacyDefaultsAdminModule,
+} from './admin/TrustAndAccessModule';
 
 export function AdminPanelView({
   currentUser,
@@ -204,6 +216,8 @@ export function AdminPanelView({
   const [broadcasts, setBroadcasts] = useState<BroadcastRecord[]>([]);
   const [securityLogs, setSecurityLogs] = useState<SecurityLogEntry[]>([]);
   const [ipBlocks, setIpBlocks] = useState<IpBlockEntry[]>([]);
+  const [copyrightStrikes, setCopyrightStrikes] = useState<CopyrightStrike[]>([]);
+  const [privacyDefaults, setPrivacyDefaults] = useState<PrivacyDefaultsConfig | null>(null);
 
   // Modals: Edit User, Inspect Monetization Applicant, Preview Verification Image
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
@@ -410,6 +424,21 @@ export function AdminPanelView({
           setIpBlocks(
             sortByNewest(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<IpBlockEntry, 'id'>) })))
           ),
+        () => undefined
+      ),
+      onSnapshot(
+        collection(db, 'copyrightStrikes'),
+        (s) =>
+          setCopyrightStrikes(
+            sortByNewest(s.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CopyrightStrike, 'id'>) })))
+          ),
+        () => undefined
+      ),
+      onSnapshot(
+        doc(db, 'settings', 'privacyDefaults'),
+        (snap) => {
+          if (snap.exists()) setPrivacyDefaults(snap.data() as PrivacyDefaultsConfig);
+        },
         () => undefined
       ),
     ];
@@ -945,8 +974,15 @@ export function AdminPanelView({
   const pendingVerificationsCount = verifications.filter((v) => v.status === 'pending').length;
   const pendingMonAppsCount = monApps.filter((m) => m.status === 'pending').length;
   const pendingReportsCount = reports.filter((r) => r.status === 'pending').length;
+  const pendingStrikesCount = copyrightStrikes.filter(
+    (s) => s.status === 'pending' || s.status === 'appeal_pending'
+  ).length;
   const totalPendingAlerts =
-    pendingFundsCount + pendingVerificationsCount + pendingMonAppsCount + pendingReportsCount;
+    pendingFundsCount +
+    pendingVerificationsCount +
+    pendingMonAppsCount +
+    pendingReportsCount +
+    pendingStrikesCount;
 
   const isBn = adminLang === 'bn';
 
@@ -1010,6 +1046,16 @@ export function AdminPanelView({
         { id: 'settings', label: 'Site Settings', labelBn: 'সাইট সেটিংস', icon: <SlidersHorizontal className="w-4 h-4" /> },
         { id: 'languages', label: 'Language Manager', labelBn: 'ভাষা ম্যানেজার', icon: <Globe className="w-4 h-4" /> },
         { id: 'storage', label: 'Storage & Media', labelBn: 'স্টোরেজ ও মিডিয়া', icon: <HardDrive className="w-4 h-4" /> },
+      ],
+    },
+    {
+      group: 'Trust, Access & Safety',
+      groupBn: 'নিরাপত্তা ও অ্যাক্সেস',
+      items: [
+        { id: 'pageAccess', label: 'Page Access Control', labelBn: 'পেজ অ্যাক্সেস কন্ট্রোল', icon: <UserCog className="w-4 h-4" /> },
+        { id: 'privacyControls', label: 'Privacy & Public Content', labelBn: 'প্রাইভেসি ও পাবলিক কন্টেন্ট', icon: <Lock className="w-4 h-4" /> },
+        { id: 'accountsSecurity', label: 'Accounts Center & Security', labelBn: 'অ্যাকাউন্টস সেন্টার ও সিকিউরিটি', icon: <KeyRound className="w-4 h-4" /> },
+        { id: 'copyrightStrikes', label: 'Copyright Strikes & Tools', labelBn: 'কপিরাইট স্ট্রাইক ও টুলস', icon: <Copyright className="w-4 h-4" />, badge: pendingStrikesCount },
       ],
     },
     {
@@ -3002,6 +3048,42 @@ export function AdminPanelView({
             allUsers={allUsers}
             posts={posts}
             shorts={shorts}
+          />
+        )}
+
+        {tab === 'pageAccess' && (
+          <PageAccessAdminModule
+            pages={pages}
+            allUsers={allUsers}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'privacyControls' && (
+          <PrivacyDefaultsAdminModule
+            privacyDefaults={privacyDefaults}
+            allUsers={allUsers}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'accountsSecurity' && (
+          <AccountsSecurityAdminModule
+            allUsers={allUsers}
+            pages={pages}
+            currentUser={currentUser}
+            onToast={onToast}
+          />
+        )}
+
+        {tab === 'copyrightStrikes' && (
+          <CopyrightStrikesAdminModule
+            strikes={copyrightStrikes}
+            allUsers={allUsers}
+            currentUser={currentUser}
+            onToast={onToast}
           />
         )}
 

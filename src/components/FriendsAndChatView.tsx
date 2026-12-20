@@ -19,16 +19,19 @@ import {
   Check,
   Image as ImageIcon,
   MessageCircle,
+  Search,
   Send,
   ShieldBan,
   Smile,
+  Trash2,
   UserCheck,
   UserMinus,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import { db, handleFirestoreError, OperationType, uploadMediaFile, validateMediaFile } from '../firebase';
+import { db, uploadMediaFile, validateMediaFile } from '../firebase';
+import { useFeatureFlags } from '../featureFlags';
 import { ChatMessage, ChatThread, FriendshipItem, UserProfile } from '../types';
 import { deterministicPairId, formatLastSeen, formatRelativeTime, sortByNewest, toMillis } from '../utils';
 import { UserAvatar, UserBadges, VerifiedBadge } from './SharedUI';
@@ -574,15 +577,36 @@ export function ChatView({
   onOpenProfile: (uid: string) => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }) {
+  const { messengerConfig } = useFeatureFlags();
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [inboxSearch, setInboxSearch] = useState('');
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [showEmoji, setShowEmoji] = useState(false);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const onToastRef = useRef(onToast);
+  const currentUserRef = useRef(currentUser);
+  const partnerRef = useRef(selectedPartner);
+  const threadsRef = useRef(threads);
 
-  // Listen to recent conversations for currentUser (no composite orderBy needed)
+  useEffect(() => {
+    onToastRef.current = onToast;
+  }, [onToast]);
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+  useEffect(() => {
+    partnerRef.current = selectedPartner;
+  }, [selectedPartner]);
+  useEffect(() => {
+    threadsRef.current = threads;
+  }, [threads]);
+
+  // Listen to recent conversations for currentUser (client-side sort, no composite index required)
   useEffect(() => {
     const q = query(
       collection(db, 'chats'),
@@ -598,82 +622,139 @@ export function ChatView({
         list.sort((a, b) => toMillis(b.updatedAt) - toMillis(a.updatedAt));
         setThreads(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'chats')
+      (err) => {
+        console.error('Inbox load error:', err);
+        onToastRef.current('error', 'মেসেজ ইনবক্স লোড করতে সমস্যা হয়েছে।');
+      }
     );
     return unsub;
   }, [currentUser.uid]);
 
-  const activeChatId = selectedPartner
-    ? deterministicPairId(currentUser.uid, selectedPartner.uid)
+  const partnerId =
+    selectedPartner && selectedPartner.uid !== currentUser.uid
+      ? selectedPartner.uid
+      : null;
+
+  const activeChatId = partnerId
+    ? deterministicPairId(currentUser.uid, partnerId)
     : null;
 
-  // Listen to real-time messages for activeChatId with client-side timestamp sorting
+  // Listen to real-time messages for activeChatId without re-subscribing on presence heartbeats
   useEffect(() => {
-    if (!activeChatId || !selectedPartner) {
+    if (!activeChatId || !partnerId) {
       setMessages([]);
+      setChatError(null);
+      setLoadingMessages(false);
       return;
     }
 
-    let cancelled = false;
-    let unsub: (() => void) | undefined;
+    setLoadingMessages(true);
+    setChatError(null);
+    let scrollTimer: ReturnType<typeof setTimeout> | undefined;
 
-    const initAndListen = async () => {
-      try {
-        const threadRef = doc(db, 'chats', activeChatId);
-        const snap = await getDoc(threadRef);
-        if (!snap.exists()) {
-          await setDoc(threadRef, {
-            participants: [currentUser.uid, selectedPartner.uid].sort(),
-            participantInfo: {
-              [currentUser.uid]: {
-                displayName: currentUser.displayName,
-                photoURL: currentUser.photoURL || '',
-                isVerified: Boolean(currentUser.isVerified),
-              },
-              [selectedPartner.uid]: {
-                displayName: selectedPartner.displayName,
-                photoURL: selectedPartner.photoURL || '',
-                isVerified: Boolean(selectedPartner.isVerified),
-              },
-            },
-            lastMessage: '',
-            lastSenderId: '',
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-
-        if (cancelled) return;
-        unsub = onSnapshot(
-          collection(db, 'chats', activeChatId, 'messages'),
-          (msgSnap) => {
-            const list = msgSnap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<ChatMessage, 'id'>),
-            }));
-            const sorted = sortByNewest(list).reverse();
-            setMessages(sorted);
-            setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 80);
-          },
-          (err) =>
-            handleFirestoreError(err, OperationType.LIST, `chats/${activeChatId}/messages`)
-        );
-      } catch {
-        onToast('error', 'চ্যাট লোড করতে সমস্যা হয়েছে।');
+    const unsub = onSnapshot(
+      collection(db, 'chats', activeChatId, 'messages'),
+      (msgSnap) => {
+        const list = msgSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ChatMessage, 'id'>),
+        }));
+        const sorted = sortByNewest(list).reverse();
+        setMessages(sorted);
+        setLoadingMessages(false);
+        setChatError(null);
+        scrollTimer = setTimeout(() => {
+          bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+        }, 60);
+      },
+      (err) => {
+        console.error('Chat messages error:', err);
+        setLoadingMessages(false);
+        setChatError('চ্যাট লোড করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।');
       }
-    };
+    );
 
-    void initAndListen();
     return () => {
-      cancelled = true;
-      unsub?.();
+      if (scrollTimer) clearTimeout(scrollTimer);
+      unsub();
     };
-  }, [activeChatId, selectedPartner, currentUser, onToast]);
+  }, [activeChatId, partnerId, currentUser.uid]);
+
+  const ensureThreadExists = async (
+    chatId: string,
+    me: UserProfile,
+    partner: UserProfile,
+    lastMessageText: string
+  ) => {
+    const threadRef = doc(db, 'chats', chatId);
+    const knownExisting = threadsRef.current.some((t) => t.id === chatId);
+    const participantInfo = {
+      [me.uid]: {
+        displayName: (me.displayName || 'User').slice(0, 100),
+        photoURL: (me.photoURL || '').slice(0, 150000),
+        isVerified: Boolean(me.isVerified),
+      },
+      [partner.uid]: {
+        displayName: (partner.displayName || 'User').slice(0, 100),
+        photoURL: (partner.photoURL || '').slice(0, 150000),
+        isVerified: Boolean(partner.isVerified),
+      },
+    };
+    const safeLastMessage = lastMessageText.slice(0, 1000);
+
+    if (knownExisting) {
+      await updateDoc(threadRef, {
+        participantInfo,
+        lastMessage: safeLastMessage,
+        lastSenderId: me.uid,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    let exists = false;
+    try {
+      const snap = await getDoc(threadRef);
+      exists = snap.exists();
+    } catch {
+      exists = false;
+    }
+
+    if (!exists) {
+      try {
+        await setDoc(threadRef, {
+          participants: [me.uid, partner.uid].sort(),
+          participantInfo,
+          lastMessage: safeLastMessage,
+          lastSenderId: me.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Race condition: other user created the thread simultaneously
+        await updateDoc(threadRef, {
+          participantInfo,
+          lastMessage: safeLastMessage,
+          lastSenderId: me.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } else {
+      await updateDoc(threadRef, {
+        participantInfo,
+        lastMessage: safeLastMessage,
+        lastSenderId: me.uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeChatId || !selectedPartner || sending) return;
-    const trimmed = text.trim();
+    const partner = partnerRef.current;
+    const me = currentUserRef.current;
+    if (!activeChatId || !partner || partner.uid === me.uid || sending) return;
+    const trimmed = text.trim().slice(0, 2000);
     if (!trimmed && !imageFile) return;
 
     setSending(true);
@@ -689,84 +770,122 @@ export function ChatView({
         imageURL = await uploadMediaFile(file, `chats/${activeChatId}`);
       }
 
-      const threadRef = doc(db, 'chats', activeChatId);
-      const snap = await getDoc(threadRef);
-      if (!snap.exists()) {
-        await setDoc(threadRef, {
-          participants: [currentUser.uid, selectedPartner.uid].sort(),
-          participantInfo: {
-            [currentUser.uid]: {
-              displayName: currentUser.displayName,
-              photoURL: currentUser.photoURL || '',
-              isVerified: Boolean(currentUser.isVerified),
-            },
-            [selectedPartner.uid]: {
-              displayName: selectedPartner.displayName,
-              photoURL: selectedPartner.photoURL || '',
-              isVerified: Boolean(selectedPartner.isVerified),
-            },
-          },
-          lastMessage: draft || '📷 ছবি পাঠিয়েছেন',
-          lastSenderId: currentUser.uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
+      const previewText = draft || '📷 ছবি পাঠিয়েছেন';
+      await ensureThreadExists(activeChatId, me, partner, previewText);
 
       await addDoc(collection(db, 'chats', activeChatId, 'messages'), {
         chatId: activeChatId,
-        senderId: currentUser.uid,
-        receiverId: selectedPartner.uid,
+        senderId: me.uid,
+        receiverId: partner.uid,
         text: draft,
         imageURL,
         createdAt: serverTimestamp(),
       });
 
-      await updateDoc(threadRef, {
-        lastMessage: draft || '📷 ছবি পাঠিয়েছেন',
-        lastSenderId: currentUser.uid,
-        updatedAt: serverTimestamp(),
-      });
+      // Notify recipient (non-blocking)
+      void addDoc(collection(db, 'notifications'), {
+        userId: partner.uid,
+        actorId: me.uid,
+        actorName: (me.displayName || 'User').slice(0, 100),
+        actorPhoto: (me.photoURL || '').slice(0, 150000),
+        type: 'message',
+        message: `${previewText}`.slice(0, 280),
+        targetId: me.uid,
+        isRead: false,
+        createdAt: serverTimestamp(),
+      }).catch(() => undefined);
+
+      setChatError(null);
     } catch (err) {
       setText(draft);
-      onToast('error', err instanceof Error ? err.message : 'মেসেজ পাঠানো যায়নি। আবার চেষ্টা করুন।');
+      setImageFile(file);
+      onToastRef.current(
+        'error',
+        err instanceof Error ? err.message : 'মেসেজ পাঠানো যায়নি। আবার চেষ্টা করুন।'
+      );
     } finally {
       setSending(false);
     }
   };
 
+  const handleDeleteMessage = async (msg: ChatMessage) => {
+    if (!activeChatId || msg.senderId !== currentUser.uid) return;
+    try {
+      await deleteDoc(doc(db, 'chats', activeChatId, 'messages', msg.id));
+      onToastRef.current('info', 'মেসেজ ডিলিট করা হয়েছে।');
+    } catch {
+      onToastRef.current('error', 'মেসেজ ডিলিট করা যায়নি।');
+    }
+  };
+
+  const searchLower = inboxSearch.trim().toLowerCase();
+
+  const visibleThreads = useMemo(() => {
+    return threads.filter((th) => {
+      if (!searchLower) return true;
+      const pid = th.participants.find((id) => id !== currentUser.uid) || '';
+      const u = allUsers.find((user) => user.uid === pid);
+      const name = (u?.displayName || th.participantInfo?.[pid]?.displayName || '').toLowerCase();
+      return name.includes(searchLower) || (th.lastMessage || '').toLowerCase().includes(searchLower);
+    });
+  }, [threads, allUsers, currentUser.uid, searchLower]);
+
   const otherUsers = useMemo(
-    () => allUsers.filter((u) => u.uid !== currentUser.uid && !u.isBanned),
-    [allUsers, currentUser.uid]
+    () =>
+      allUsers.filter((u) => {
+        if (u.uid === currentUser.uid || u.isBanned) return false;
+        if (!searchLower) return true;
+        return (
+          u.displayName.toLowerCase().includes(searchLower) ||
+          (u.username || '').toLowerCase().includes(searchLower)
+        );
+      }),
+    [allUsers, currentUser.uid, searchLower]
   );
 
+  const fileSendAllowed = messengerConfig?.fileSendEnabled !== false;
+
   return (
-    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden grid grid-cols-1 md:grid-cols-12 min-h-[72vh]">
+    <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden grid grid-cols-1 md:grid-cols-12 h-[calc(100vh-8.5rem)] min-h-[520px] max-h-[780px]">
       {/* Inbox List */}
       <div
-        className={`md:col-span-4 border-r border-slate-100 dark:border-slate-800 flex flex-col ${
-          selectedPartner ? 'hidden md:flex' : 'flex'
+        className={`md:col-span-4 border-r border-slate-100 dark:border-slate-800 flex flex-col min-h-0 ${
+          partnerId ? 'hidden md:flex' : 'flex'
         }`}
       >
-        <div className="p-4 border-b border-slate-100 dark:border-slate-800">
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">মেসেজ ইনবক্স</h2>
-          <p className="text-xs text-slate-500">১-টু-১ এনক্রিপ্টেড প্রাইভেট চ্যাট</p>
+        <div className="p-3.5 border-b border-slate-100 dark:border-slate-800 space-y-2.5 shrink-0">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">মেসেজ ইনবক্স</h2>
+            <p className="text-[11px] text-slate-500">
+              {messengerConfig?.e2eeNoticeText || '১-টু-১ প্রাইভেট মেসেজিং'}
+            </p>
+          </div>
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="search"
+              value={inboxSearch}
+              onChange={(e) => setInboxSearch(e.target.value)}
+              placeholder="ইউজার বা চ্যাট খুঁজুন..."
+              className="w-full h-9 pl-8 pr-3 rounded-full bg-slate-100 dark:bg-slate-800 text-xs outline-none focus:ring-2 focus:ring-[#0866FF]/30"
+            />
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-          {threads.length > 0 && (
+        <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 min-h-0">
+          {visibleThreads.length > 0 && (
             <div className="p-2 space-y-1">
               <div className="px-2 py-1 text-[11px] font-bold text-slate-400">সাম্প্রতিক চ্যাট</div>
-              {threads.map((th) => {
-                const partnerId = th.participants.find((id) => id !== currentUser.uid) || '';
+              {visibleThreads.map((th) => {
+                const pid = th.participants.find((id) => id !== currentUser.uid) || '';
                 const partner =
-                  allUsers.find((u) => u.uid === partnerId) ||
+                  allUsers.find((u) => u.uid === pid) ||
                   ({
-                    uid: partnerId,
-                    displayName: th.participantInfo?.[partnerId]?.displayName || 'ব্যবহারকারী',
+                    uid: pid,
+                    displayName: th.participantInfo?.[pid]?.displayName || 'ব্যবহারকারী',
                     nameLower: '',
-                    photoURL: th.participantInfo?.[partnerId]?.photoURL || '',
-                    isVerified: th.participantInfo?.[partnerId]?.isVerified,
+                    photoURL: th.participantInfo?.[pid]?.photoURL || '',
+                    isVerified: th.participantInfo?.[pid]?.isVerified,
                   } as UserProfile);
 
                 return (
@@ -775,7 +894,7 @@ export function ChatView({
                     type="button"
                     onClick={() => onSelectPartner(partner)}
                     className={`w-full flex items-center gap-3 p-2.5 rounded-xl text-left transition-colors cursor-pointer ${
-                      selectedPartner?.uid === partner.uid
+                      partnerId === partner.uid
                         ? 'bg-[#0866FF]/10'
                         : 'hover:bg-slate-50 dark:hover:bg-slate-800'
                     }`}
@@ -785,13 +904,20 @@ export function ChatView({
                       name={partner.displayName}
                       size={40}
                       isOnline={partner.isOnline}
+                      lastSeen={partner.lastSeen}
                     />
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-bold truncate flex items-center gap-1">
-                        {partner.displayName}
-                        {partner.isVerified && <VerifiedBadge size={12} />}
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="text-sm font-bold truncate flex items-center gap-1 min-w-0">
+                          <span className="truncate">{partner.displayName}</span>
+                          {partner.isVerified && <VerifiedBadge size={12} />}
+                        </div>
+                        <span className="text-[10px] text-slate-400 shrink-0">
+                          {formatRelativeTime(th.updatedAt)}
+                        </span>
                       </div>
                       <div className="text-xs text-slate-500 truncate">
+                        {th.lastSenderId === currentUser.uid ? 'আপনি: ' : ''}
                         {th.lastMessage || 'কথোপকথন শুরু করুন'}
                       </div>
                     </div>
@@ -804,7 +930,7 @@ export function ChatView({
           <div className="p-2 space-y-1">
             <div className="px-2 py-1 text-[11px] font-bold text-slate-400">সকল ব্যবহারকারী</div>
             {otherUsers.length === 0 ? (
-              <p className="text-xs text-slate-500 p-3">এখনো কোনো ব্যবহারকারী পাওয়া যায়নি।</p>
+              <p className="text-xs text-slate-500 p-3">কোনো ব্যবহারকারী পাওয়া যায়নি।</p>
             ) : (
               otherUsers.map((u) => (
                 <button
@@ -812,15 +938,21 @@ export function ChatView({
                   type="button"
                   onClick={() => onSelectPartner(u)}
                   className={`w-full flex items-center gap-3 p-2.5 rounded-xl text-left transition-colors cursor-pointer ${
-                    selectedPartner?.uid === u.uid
+                    partnerId === u.uid
                       ? 'bg-[#0866FF]/10'
                       : 'hover:bg-slate-50 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <UserAvatar src={u.photoURL} name={u.displayName} size={38} isOnline={u.isOnline} />
+                  <UserAvatar
+                    src={u.photoURL}
+                    name={u.displayName}
+                    size={38}
+                    isOnline={u.isOnline}
+                    lastSeen={u.lastSeen}
+                  />
                   <div className="min-w-0">
                     <div className="text-sm font-semibold truncate flex items-center gap-1">
-                      {u.displayName}
+                      <span className="truncate">{u.displayName}</span>
                       <UserBadges user={u} size={12} />
                     </div>
                     <div className="text-[11px] text-slate-400 truncate">
@@ -836,11 +968,11 @@ export function ChatView({
 
       {/* Active Chat Panel */}
       <div
-        className={`md:col-span-8 flex flex-col ${
-          selectedPartner ? 'flex' : 'hidden md:flex'
+        className={`md:col-span-8 flex flex-col min-h-0 ${
+          partnerId ? 'flex' : 'hidden md:flex'
         }`}
       >
-        {!selectedPartner ? (
+        {!selectedPartner || !partnerId ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
             <MessageCircle className="w-12 h-12 text-[#0866FF] mb-3 opacity-80" />
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
@@ -852,19 +984,20 @@ export function ChatView({
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-3">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-slate-800 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => onSelectPartner(null)}
-                  className="md:hidden p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="md:hidden p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  aria-label="Back to inbox"
                 >
                   <ArrowLeft className="w-5 h-5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenProfile(selectedPartner.uid)}
-                  className="flex items-center gap-2.5 text-left cursor-pointer"
+                  className="flex items-center gap-2.5 text-left cursor-pointer min-w-0"
                 >
                   <UserAvatar
                     src={selectedPartner.photoURL}
@@ -873,12 +1006,12 @@ export function ChatView({
                     isOnline={selectedPartner.isOnline}
                     lastSeen={selectedPartner.lastSeen}
                   />
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-sm font-bold flex items-center gap-1">
-                      <span>{selectedPartner.displayName}</span>
+                      <span className="truncate">{selectedPartner.displayName}</span>
                       <UserBadges user={selectedPartner} size={13} />
                     </div>
-                    <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                    <div className={`text-[11px] truncate ${selectedPartner.isOnline ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}`}>
                       {formatLastSeen(selectedPartner.lastSeen, selectedPartner.isOnline, 'en')}
                     </div>
                   </div>
@@ -886,8 +1019,16 @@ export function ChatView({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-slate-50/50 dark:bg-slate-950/40 max-h-[54vh]">
-              {messages.length === 0 ? (
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-slate-50/50 dark:bg-slate-950/40 min-h-0">
+              {loadingMessages ? (
+                <div className="text-xs text-slate-400 text-center py-8">
+                  মেসেজ লোড হচ্ছে...
+                </div>
+              ) : chatError ? (
+                <div className="text-xs text-rose-500 text-center py-8">
+                  {chatError}
+                </div>
+              ) : messages.length === 0 ? (
                 <p className="text-xs text-slate-400 text-center py-8">
                   Say hello! This is the start of your conversation.
                 </p>
@@ -895,7 +1036,20 @@ export function ChatView({
                 messages.map((m) => {
                   const mine = m.senderId === currentUser.uid;
                   return (
-                    <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                    <div
+                      key={m.id}
+                      className={`group flex items-end gap-1.5 ${mine ? 'justify-end' : 'justify-start'}`}
+                    >
+                      {mine && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteMessage(m)}
+                          title="Delete message"
+                          className="opacity-0 group-hover:opacity-100 p-1 rounded-full text-slate-400 hover:text-rose-500 transition-opacity cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       <div
                         className={`max-w-[78%] rounded-2xl px-3.5 py-2 text-sm shadow-xs ${
                           mine
@@ -928,13 +1082,13 @@ export function ChatView({
             </div>
 
             {showEmoji && (
-              <div className="px-4 py-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 bg-white dark:bg-slate-900">
+              <div className="px-4 py-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 bg-white dark:bg-slate-900 shrink-0 overflow-x-auto">
                 {QUICK_EMOJIS.map((em) => (
                   <button
                     key={em}
                     type="button"
                     onClick={() => setText((prev) => prev + em)}
-                    className="text-xl hover:scale-125 transition-transform cursor-pointer"
+                    className="text-xl hover:scale-125 transition-transform cursor-pointer shrink-0"
                   >
                     {em}
                   </button>
@@ -943,9 +1097,13 @@ export function ChatView({
             )}
 
             {imageFile && (
-              <div className="px-4 py-1.5 bg-[#0866FF]/10 text-xs text-[#0866FF] flex items-center justify-between">
-                <span>সংযুক্ত ছবি: {imageFile.name}</span>
-                <button type="button" onClick={() => setImageFile(null)} className="font-bold">
+              <div className="px-4 py-1.5 bg-[#0866FF]/10 text-xs text-[#0866FF] flex items-center justify-between shrink-0">
+                <span className="truncate">সংযুক্ত ছবি: {imageFile.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setImageFile(null)}
+                  className="font-bold cursor-pointer shrink-0 ml-2"
+                >
                   বাদ দিন
                 </button>
               </div>
@@ -953,34 +1111,40 @@ export function ChatView({
 
             <form
               onSubmit={handleSend}
-              className="p-3 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 bg-white dark:bg-slate-900"
+              className="p-3 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 bg-white dark:bg-slate-900 shrink-0"
             >
-              <label className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0866FF] cursor-pointer">
-                <ImageIcon className="w-5 h-5" />
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const picked = e.target.files?.[0] || null;
-                    if (!picked) {
-                      setImageFile(null);
-                      return;
-                    }
-                    try {
-                      validateMediaFile(picked);
-                      setImageFile(picked);
-                    } catch (err) {
-                      onToast('error', err instanceof Error ? err.message : 'অবৈধ ছবি ফাইল।');
-                      e.target.value = '';
-                    }
-                  }}
-                />
-              </label>
+              {fileSendAllowed && (
+                <label className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-[#0866FF] cursor-pointer shrink-0">
+                  <ImageIcon className="w-5 h-5" />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0] || null;
+                      if (!picked) {
+                        setImageFile(null);
+                        return;
+                      }
+                      try {
+                        validateMediaFile(picked);
+                        setImageFile(picked);
+                      } catch (err) {
+                        onToastRef.current(
+                          'error',
+                          err instanceof Error ? err.message : 'অবৈধ ছবি ফাইল।'
+                        );
+                        e.target.value = '';
+                      }
+                    }}
+                  />
+                </label>
+              )}
               <button
                 type="button"
                 onClick={() => setShowEmoji((v) => !v)}
-                className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-amber-500 cursor-pointer"
+                className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-amber-500 cursor-pointer shrink-0"
+                aria-label="Emoji"
               >
                 <Smile className="w-5 h-5" />
               </button>
@@ -989,12 +1153,13 @@ export function ChatView({
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 placeholder="মেসেজ লিখুন..."
-                className="flex-1 h-10 px-4 rounded-full bg-slate-100 dark:bg-slate-800 text-sm focus:outline-none"
+                className="flex-1 h-10 px-4 rounded-full bg-slate-100 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866FF]/30 min-w-0"
               />
               <button
                 type="submit"
                 disabled={sending || (!text.trim() && !imageFile)}
-                className="w-10 h-10 rounded-full bg-[#0866FF] text-white flex items-center justify-center disabled:opacity-50 cursor-pointer"
+                className="w-10 h-10 rounded-full bg-[#0866FF] text-white flex items-center justify-center disabled:opacity-50 cursor-pointer shrink-0"
+                aria-label="Send message"
               >
                 {sending ? <Check className="w-4 h-4" /> : <Send className="w-4 h-4" />}
               </button>
