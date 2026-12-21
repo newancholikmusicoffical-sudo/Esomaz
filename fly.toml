@@ -1,9 +1,9 @@
-# fly.toml app configuration file generated for esomaz on 2026-12-21T15:30:31Z
+# fly.toml app configuration file generated for esomaz-kzs0ta on 2026-12-21T16:18:35Z
 #
 # See https://docs.fly.io/reference/configuration for information about how to use this file.
 #
 
-app = 'esomaz'
+app = 'esomaz-kzs0ta'
 primary_region = 'iad'
 
 [build]
